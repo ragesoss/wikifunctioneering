@@ -56,6 +56,10 @@ def verdict(result: dict, ents: dict, zids: set[str]) -> str:
         return THERE if entity.get("id") == page else GONE  # merged into another
     if sense := result.get("result_sense_id"):
         return THERE if any(s["id"] == sense for s in entity.get("senses") or []) else GONE
+    if result["op"] == "add_alias":
+        lang = result["lang"]  # a name made the label since is still there
+        names = [entity.get("labels", {}).get(lang, {}), *entity.get("aliases", {}).get(lang, [])]
+        return THERE if any(n.get("value") == result["value"] for n in names) else GONE
     guid = result.get("claim_id") or result.get("claim")
     if not guid:
         return UNCHECKED
@@ -93,11 +97,11 @@ def read_back(proposals: dict[str, dict]) -> list[dict]:
     edits = [(slug, r) for slug, p in proposals.items() for r in (p.get("posted") or {}).get("ops", [])]
     pages = sorted({e for _, r in edits if (e := entity_of(r)) and e[0] in "QLP"})
     zids = sorted({r["result_zid"] for _, r in edits if r.get("result_zid")})
-    ents = wbgetentities(pages, props="claims|labels") if pages else {}
+    ents = wbgetentities(pages, props="claims|labels|aliases") if pages else {}
     live = live_zids(zids) if zids else set()
     settled = {slug for slug, p in proposals.items() if p.get("settled")}
     rows = [{"slug": slug, "op": r["op"], "on": r.get("result_zid") or r.get("result_sense_id") or r.get("result_qid")
-             or r.get("entity"), "what": f"{r['property']}={r.get('value')}" if r.get("property") else "",
+             or r.get("entity"), "what": f"{r['property']}={r.get('value')}" if r.get("property") else r.get("value", ""),
              "page": entity_of(r), "state": verdict(r, ents, live)}
             for slug, r in edits if r.get("op")]
     for row in rows:

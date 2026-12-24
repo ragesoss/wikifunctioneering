@@ -339,6 +339,16 @@ When the statement being qualified isn't item-valued, give
 Adds one reference block to an existing statement via
 `wbsetreference`, with the same statement pre-check as `add_qualifier`.
 
+### `add_alias`
+
+```json
+{ "op": "add_alias", "entity": "Q...", "lang": "en", "value": "Another name" }
+```
+
+One more name for an existing entity, by `wbsetaliases`; those there stay.
+Refused if the entity already has the name. An alias carries no reference, so
+put the evidence that it is the same thing in the rationale.
+
 ### `create_zobject`
 
 ```json

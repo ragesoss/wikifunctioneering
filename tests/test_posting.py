@@ -235,6 +235,27 @@ def test_a_settled_loss_is_counted_and_not_reported(monkeypatch):
     assert {r["slug"]: r["state"] for r in rows} == {"new": F.GONE, "old": F.SETTLED}
 
 
+def test_an_alias_is_shown_sent_once_and_read_back(ws, run, monkeypatch):
+    import wd_followup
+    live = {"id": "Q5", "labels": {"en": {"value": "The Teetotaller's"}}, "aliases": {}, "claims": {}}
+    monkeypatch.setattr("wd_common.wbgetentities", lambda ids, **k: {"Q5": live})
+    path = write(ws, {"slug": "tune", "ops": [{"op": "add_alias", "entity": "Q5", "value": "Temperance | Reel"}]})
+    text = run("--slug", "tune")[1]
+    assert "also known as (en): Temperance | Reel" in text and "Not postable" not in text
+    wiki = Wiki({"success": 1})
+    assert run("--slug", "tune", "--apply", "--reviewed", code_of(run), wiki=wiki)[0] == 0
+    assert wiki.sent[0]["action"] == "wbsetaliases" and wiki.sent[0]["id"] == "Q5"
+    result = json.loads(path.read_text())["posted"]["ops"][0]
+    assert wd_followup.verdict(result, {"Q5": live}, set()) == wd_followup.GONE
+    live["aliases"] = {"en": [{"value": "Temperance | Reel"}]}
+    assert wd_followup.verdict(result, {"Q5": live}, set()) == wd_followup.THERE
+    write(ws, {"slug": "tune", "ops": [{"op": "add_alias", "entity": "Q5", "value": "The Teetotaller's"}]})
+    text = run("--slug", "tune")[1]
+    assert "Not postable" in text and "already has" in text
+    wiki = Wiki()
+    assert run("--slug", "tune", "--apply", "--reviewed", code_of(run), wiki=wiki)[0] == 1 and not wiki.sent
+
+
 def test_nothing_is_written_from_a_codex_shell(ws, run, monkeypatch, tmp_path):
     write(ws, ITEM)
     code = code_of(run)

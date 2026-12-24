@@ -17,6 +17,7 @@ Supported op kinds:
   - add_qualifier wbsetqualifier on an existing statement (by GUID); the
                   value may be a {PLACEHOLDER} from an earlier op
   - add_reference wbsetreference on an existing statement (by GUID)
+  - add_alias     wbsetaliases: one more name for an existing entity
   - create_zobject  a new Wikifunctions function, composition or tester from
                   its spec file (scripts/zobject_specs.py)
 
@@ -123,7 +124,7 @@ def summary_update_description(proposal: dict, op: dict) -> str:
 
 def summary_add_alias(proposal: dict, op: dict) -> str:
     slug = proposal.get("slug", "?")
-    return (f"Add {op.get('lang', 'en')} alias on {op['entity']}. "
+    return (f"Add {op.get('lang', 'en')} alias \u201c{op['value']}\u201d on {op['entity']}. "
             f"Proposal: {slug}. {AI_DISCLOSURE}")
 
 
@@ -276,6 +277,27 @@ def build_add_qualifier(claim_guid: str, op: dict, value: str, summary: str) -> 
     }
 
 
+def build_add_alias(op: dict, summary: str) -> dict:
+    """One alias, added to those there. The leading \\x1f makes the API split on it and not on a `|` in the name."""
+    return {
+        "params": {"action": "wbsetaliases", "id": op["entity"], "language": op.get("lang", "en"),
+                   "summary": summary, "bot": "0", "format": "json", "maxlag": "5"},
+        "post": {"add": "\x1f" + op["value"]},
+    }
+
+
+def check_alias(op: dict) -> str | None:
+    """Why this alias must not be sent, else None: the entity is gone, or has the name already."""
+    from wd_common import wbgetentities
+    entity = wbgetentities([op["entity"]], props="labels|aliases").get(op["entity"])
+    if not entity or "missing" in entity or entity.get("id", op["entity"]) != op["entity"]:
+        return f"{op['entity']} is not there, or was merged"
+    lang = op.get("lang", "en")
+    names = [entity.get("labels", {}).get(lang, {}).get("value"),
+             *(a["value"] for a in entity.get("aliases", {}).get(lang, []))]
+    return f"{op['entity']} already has the {lang} name {op['value']!r}" if op["value"] in names else None
+
+
 def claim_exists(entity: str, pid: str, value: str, value_type: str,
                  precision=None) -> bool:
     """True if `entity` already has a `pid` statement with this main value,
@@ -404,6 +426,8 @@ def _gather_ref_ids(proposal: dict) -> set[str]:
                 ids.add(sp["property"])
                 if sp.get("value_type", "item") == "item":
                     ids.add(sp["value"])
+        elif op["op"] == "add_alias":
+            ids.add(op["entity"])
         elif op["op"] == "add_qualifier":
             for v in (op.get("entity"), op.get("statement_property"),
                       op.get("statement_value"), op["property"], op["value"]):
@@ -522,6 +546,11 @@ def render_semantic_diff(proposal: dict, ents: dict, specs: dict | None = None) 
                        f"   [{op['claim']}]")
             out.append(f"      + reference: " + "; ".join(_fmt_snak(sp, ents) for sp in op["reference"]))
 
+        elif op["op"] == "add_alias":
+            out.append(f"Change {i} \u2014 ADD alias")
+            out.append(f"  {_fmt_q_or_placeholder(op['entity'], ents)}")
+            out.append(f"    also known as ({op.get('lang', 'en')}): {op['value']}")
+
         elif op["op"] == "create_zobject":
             spec = json.loads((specs or {})[op["spec"]])
             out.append(f"Change {i} \u2014 CREATE {zobject_specs.kind(spec)} on Wikifunctions "
@@ -555,7 +584,7 @@ def print_request(req: dict, prefix: str = "") -> None:
 
 # ------------------------- Apply driver -----------------------------
 
-OPS = ("create_item", "add_sense", "add_claim", "add_qualifier", "add_reference", "create_zobject")
+OPS = ("create_item", "add_sense", "add_claim", "add_qualifier", "add_reference", "add_alias", "create_zobject")
 
 
 def load_proposal(arg: str) -> tuple[dict, Path]:
@@ -599,6 +628,8 @@ def check_ops(proposal: dict, specs: dict[str, str]) -> None:
             for text in (op.get("entity"), op.get("value"), op.get("lexeme")):
                 if isinstance(text, str) and op.get("value_type", "item") == "item":
                     resolve_placeholders(text, env)
+            if op["op"] == "add_alias" and not (re.fullmatch(r"[QPL]\d+", op["entity"]) and op["value"].strip()):
+                raise ValueError("an alias needs an existing entity's id and a name")
             if op["op"] == "create_zobject":
                 build_zobject(op, specs, env, functions)
         except (KeyError, ValueError) as e:
@@ -615,6 +646,8 @@ def request_for(proposal: dict, op: dict, env: dict[str, str]) -> dict:
         return build_add_sense(op["lexeme"], op["glosses"], summary_add_sense(proposal, op))
     if op["op"] == "add_reference":
         return build_add_reference(op["claim"], op["reference"], summary_add_reference(proposal, op))
+    if op["op"] == "add_alias":
+        return build_add_alias(op, summary_add_alias(proposal, op))
     value = resolve_placeholders(op["value"], env)
     if op["op"] == "add_qualifier":
         return build_add_qualifier(op["claim"], op, value, summary_add_qualifier(proposal, {**op, "value": value}))
@@ -629,6 +662,8 @@ def precheck(op: dict, env: dict[str, str]) -> str | None:
         return check_qualifier_target(op, value=value)
     if op["op"] == "add_reference":
         return check_qualifier_target(op, check_qualifier=False)
+    if op["op"] == "add_alias":
+        return check_alias(op)
     return None
 
 
@@ -645,6 +680,8 @@ def result_of(op: dict, r: dict, env: dict[str, str]) -> tuple[dict, str | None]
     if kind == "add_reference":
         return {"op": kind, "entity": op["entity"], "claim": op["claim"],
                 "reference_hash": r.get("reference", {}).get("hash")}, None
+    if kind == "add_alias":
+        return {"op": kind, "entity": op["entity"], "lang": op.get("lang", "en"), "value": op["value"]}, None
     out = {"op": kind, "entity": resolve_placeholders(op["entity"], env), "property": op["property"],
            "value": resolve_placeholders(op["value"], env)}
     out["claim_id" if kind == "add_claim" else "claim"] = (
@@ -696,7 +733,7 @@ def post_ops(proposal: dict, journal: posting.Journal, specs: dict[str, str]) ->
             r = post_zobject(wf, op, obj, summary)
         else:
             if problem := precheck(op, journal.env):
-                raise RuntimeError(f"op {i} pre-check failed for {op['claim']}: {problem}")
+                raise RuntimeError(f"op {i} pre-check failed for {op.get('claim') or op['entity']}: {problem}")
             req = request_for(proposal, op, journal.env)
             if op["op"] == "add_claim":
                 entity, value = (resolve_placeholders(op[k], journal.env) for k in ("entity", "value"))
@@ -719,7 +756,7 @@ def post_ops(proposal: dict, journal: posting.Journal, specs: dict[str, str]) ->
         else:
             result, made = result_of(op, r, journal.env)
         journal.finish(i, result, op.get("placeholder_id"), made)
-        print(f"    \u2713 {made or result.get('claim_id') or result.get('claim')}")
+        print(f"    \u2713 {made or result.get('claim_id') or result.get('claim') or result.get('value')}")
         time.sleep(INTER_EDIT_SLEEP)
 
 

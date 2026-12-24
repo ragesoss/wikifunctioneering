@@ -16,7 +16,11 @@
 #   composition  -> function_zid + composition          => Z14
 #
 # Usage:
-#   ruby scripts/wf_emit_zobject.rb SPEC_FILE
+#   ruby scripts/wf_emit_zobject.rb SPEC_FILE [FUNCTION_SPEC_FILE]
+#
+# FUNCTION_SPEC_FILE is the function's own .func.json, for a function that is
+# not on the wiki yet (or only just): its argument labels are taken from there
+# and nothing is fetched.
 
 require 'json'
 require 'net/http'
@@ -49,21 +53,33 @@ def api_info_for(function_zid)
   { function_zid => { args: args } }
 end
 
+# The same, from the function's own spec.
+def spec_info_for(function_zid, file)
+  inputs = JSON.parse(File.read(file))['inputs']
+  args = inputs.each_with_index.to_h { |inp, i| ["#{function_zid}K#{i + 1}", inp['label']] }
+  { function_zid => { args: args } }
+end
+
 def uses_refs?(node)
   return false unless node.is_a?(Hash)
   return true if node['ref']
 
-  (node['args'] || {}).values.any? { |child| uses_refs?(child) }
+  ((node['args'] || {}).values + Array(node['list'])).any? { |child| uses_refs?(child) }
 end
 
 spec_file = ARGV.shift
-abort "Usage: #{$PROGRAM_NAME} SPEC_FILE" unless spec_file
+abort "Usage: #{$PROGRAM_NAME} SPEC_FILE [FUNCTION_SPEC_FILE]" unless spec_file
+function_spec_file = ARGV.shift
 spec = JSON.parse(File.read(spec_file))
 function_zid = spec['function_zid']
 abort 'spec needs function_zid' unless function_zid
 
 nodes = [spec['composition'], spec['test_call'], spec['validator']].compact
-api_info = nodes.any? { |n| uses_refs?(n) } ? api_info_for(function_zid) : {}
+api_info =
+  if nodes.none? { |n| uses_refs?(n) } then {}
+  elsif function_spec_file then spec_info_for(function_zid, function_spec_file)
+  else api_info_for(function_zid)
+  end
 
 content =
   if spec['composition']

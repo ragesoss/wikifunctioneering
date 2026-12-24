@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(*wd_apply.py*--apply*)",
+      "Bash(*wikifunctions_edit.py create*)",
+      "Bash(*wikifunctions_edit.py update*)",
+      "Bash(ruby *wf.rb *)"
+    ]
+  }
+}

@@ -65,7 +65,7 @@ Denny Vrandecic (project founder) explained why Abstract Wikipedia avoids LLMs f
 
 ## Our approach
 
-This project uses Claude Code as a design partner and (potentially) an API editing tool, with the human (Ragesoss) reviewing and approving every edit. This fits within the current guidelines:
+This project uses Claude Code as a design partner and (potentially) an API editing tool, with the human operator reviewing and approving every edit. This fits within the current guidelines:
 
 - **Human review:** Every function design is reviewed and approved before creation. Test cases are validated against known Wikidata values. The human decides what to build and when.
 - **Not autonomous:** The AI does not edit Wikifunctions on its own. Even with API scripts, edits are initiated and reviewed by the human operator.
@@ -116,7 +116,7 @@ Bot accounts require (per [Wikidata:Bots](https://www.wikidata.org/wiki/Wikidata
 - Bot flag set on all edits; respect `maxlag`; settable max-edits-per-minute.
 - Identified operator on the bot's user page; operator is responsible for cleanup.
 
-Our workflow is explicitly **not** a bot under this definition: every edit is individually decided by the human operator (Ragesoss) — the AI drafts, the human reviews the proposed claim, the human clicks Save (or runs the QuickStatements / API call). Human decision-making is in the loop per edit.
+Our workflow is explicitly **not** a bot under this definition: every edit is individually decided by the human operator — the AI drafts, the human reviews the proposed claim, the human clicks Save (or runs the QuickStatements / API call). Human decision-making is in the loop per edit.
 
 ### Wikidata:Requests for comment/Mass-editing policy (under discussion, 2026-04-14)
 

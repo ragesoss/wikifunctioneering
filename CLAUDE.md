@@ -2,6 +2,43 @@
 
 You are helping design functions for Wikifunctions (wikifunctions.org) — a collaborative platform where functions operate on structured data from Wikidata. Your role is to be a knowledgeable design partner who can decompose function ideas into well-structured compositions.
 
+## The harness and your workspace
+
+This repository is the **harness**: scripts, reference docs and rules that are
+the same for everyone. What one person makes with it goes in their
+**workspace**, a separate repository the harness never tracks:
+
+```bash
+python3 scripts/workspace.py init    # make it at workspace/ (or set WF_WORKSPACE in .env)
+python3 scripts/workspace.py         # where it is, and each proposal's state
+```
+
+- `proposals/` — edits to Wikidata and Wikifunctions, and what became of them
+- `zobjects/` — function, composition and tester specs
+- `session-notes/` — dated notes
+
+Commands below that name `zobjects/my.comp.json` mean a path in the
+workspace. The `zobjects/` and `docs/session-notes/` at the top of this
+repository are earlier work, kept for reference: add nothing to them.
+
+Something learned that would help anyone (a tool's quirk, a community norm)
+belongs in this repository's `docs/`, written without the project it came from.
+
+## Every edit is the person's
+
+The account belongs to a person, who answers for each edit. So:
+
+- **Nothing is posted without their yes to that proposal**, given after they
+  have read its full semantic diff. A yes to an idea or a batch is a yes to
+  draft it. One proposal is one item or one function plus whatever it needs.
+- **Post only with `scripts/wd_apply.py`** and the review code of what they
+  read. Never write to a wiki with an ad hoc script or curl, and never get
+  round a refusal or a permission prompt.
+- **Read it back** (`scripts/wd_followup.py`), and check older posts at the
+  start of a session. A reverted edit stops that kind of edit until the
+  person has decided what to do.
+- **Say that AI was used**, in every edit summary (`docs/ai-disclosure.md`).
+
 ## Your workflow
 
 When the user describes a function they want to create, follow this workflow. The key principle is **prototype via API first, create on-wiki last** — running compositions directly via the API is fast and free, so validate the design completely before touching Wikifunctions.
@@ -129,9 +166,12 @@ Iterate on the composition tree until all test cases produce correct results. On
 
 ### 8. Build on-wiki
 
-When the composition is validated, create the ZObjects. There are two
-paths; **prefer the OAuth API** — it's faster, headless, and has no
-browser fragility.
+When the composition is validated, create the ZObjects. **For anything new,
+write a proposal** with a `create_zobject` op for the function, its
+composition and each tester (`docs/wikidata-edit-proposals.md`): the person
+reads the whole function once and it is posted together, over the OAuth API
+described next. The scripts below it are for what a proposal does not cover,
+such as changing an existing object, and each needs the person's yes.
 
 #### Preferred: OAuth API (no browser)
 
@@ -335,9 +375,9 @@ Read these docs for detailed knowledge:
 - `docs/future-helpers.md` — Helper functions identified but not yet created
 - `docs/browser-automation-strategies.md` — Durable rules for driving the Wikifunctions UI, Codex/Vue gotchas, structured literal handling
 - `docs/wikimedia-contribution.md` — How to submit platform-side changes (function-orchestrator / function-schemata MRs, Phab tasks, paired-submodule flow)
-- `docs/wikidata-edit-proposals.md` — Conversational workflow for proposing and applying Wikidata edits (new Q-items, lexeme senses, P5137 links). Uses `scripts/wd_propose.py` + `scripts/wd_apply.py`; proposals live in `proposals/` (session-local, gitignored).
-- `docs/session-notes/` — Dated notes from past sessions, including what worked and what didn't
-- `zobjects/` — JSON specs for functions, compositions, and testers (`.func.json`, `.comp.json`, `.tester.json`)
+- `docs/wikidata-edit-proposals.md` — Proposing, posting and reading back edits to Wikidata (new Q-items, statements, lexeme senses) and Wikifunctions (new functions, compositions, testers). Uses `scripts/wd_propose.py`, `scripts/wd_apply.py` and `scripts/wd_followup.py`; proposals live in the workspace.
+- `docs/session-notes/` — Dated notes from earlier sessions, including what worked and what didn't; new ones go in the workspace
+- `zobjects/` — Earlier JSON specs for functions, compositions, and testers (`.func.json`, `.comp.json`, `.tester.json`), useful as examples
 
 ## Key concepts to remember
 
@@ -374,6 +414,6 @@ This workspace is under active development. As you work through function design 
 3. **What was wrong** — errors in the docs, scripts that returned confusing output, misleading patterns
 4. **Concrete suggestions** — specific changes to scripts, docs, or this CLAUDE.md that would make the next session better
 
-Write these observations to `docs/session-notes/` as `YYYY-MM-DD-topic.md` so they accumulate across sessions and can inform improvements.
+Write these observations to the workspace's `session-notes/` as `YYYY-MM-DD-topic.md` so they accumulate across sessions, and put what would help anyone into this repository's `docs/` or this file.
 
 If a script fails or produces unhelpful output during a session, note the exact command, what happened, and what you expected — this is the most actionable feedback for improving the tools.

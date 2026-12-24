@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Apply approved proposal edits to Wikidata.
+"""Apply approved proposal edits to Wikidata and Wikifunctions.
 
-Reads a proposal file from proposals/ and executes its `ops`. Default
-mode is --dry-run: prints a semantic diff of the changes (entity-level
-with labels resolved) without posting anything. --show-payload adds
-the raw API payload for each POST. --apply actually writes.
+Reads a proposal file from the workspace (scripts/workspace.py) and executes
+its `ops`. By default nothing is posted: it prints a semantic diff of the
+changes (entity-level, labels resolved) and a review code. Posting needs that
+code, and is refused if anything shown has changed since (scripts/posting.py).
 
 Status lifecycle in the proposal file:
-  draft \u2192 posted (set by this script on successful apply)
+  draft \u2192 (partial, while a post is under way or stopped) \u2192 posted
 
 Supported op kinds:
   - create_item   wbeditentity new=item with labels/descriptions/aliases/claims
@@ -17,14 +17,17 @@ Supported op kinds:
   - add_qualifier wbsetqualifier on an existing statement (by GUID); the
                   value may be a {PLACEHOLDER} from an earlier op
   - add_reference wbsetreference on an existing statement (by GUID)
+  - create_zobject  a new Wikifunctions function, composition or tester from
+                  its spec file (scripts/zobject_specs.py)
 
-Rate limiting: every write includes maxlag=5; we sleep 2 s between edits
-and retry with exponential backoff on maxlag errors (4 attempts).
+Rate limiting: every Wikidata write includes maxlag=5; we sleep 2 s between
+edits and retry with exponential backoff on maxlag errors (16 attempts).
 
 Usage:
-    python scripts/wd_apply.py --slug cancel-ui-concept                # dry-run, semantic view
-    python scripts/wd_apply.py --slug cancel-ui-concept --show-payload # also show raw API payloads
-    python scripts/wd_apply.py --slug cancel-ui-concept --apply        # actually post
+    python3 scripts/wd_apply.py --slug cancel-ui-concept                # show it, with its review code
+    python3 scripts/wd_apply.py --slug cancel-ui-concept --show-payload # and the raw API payloads
+    python3 scripts/wd_apply.py --slug cancel-ui-concept --apply --reviewed CODE            # post
+    python3 scripts/wd_apply.py --slug cancel-ui-concept --apply --reviewed CODE --resume   # take up a stopped post
 """
 
 from __future__ import annotations
@@ -38,7 +41,9 @@ import time
 import uuid
 from pathlib import Path
 
-PROPOSALS_DIR = Path(__file__).parent.parent / "proposals"
+import posting
+import workspace
+import zobject_specs
 
 # Disclosure string comes from .env's AI_DISCLOSURE template with {model}
 # filled from CLAUDE_MODEL / AI_MODEL (see scripts/config.py) — never
@@ -62,9 +67,9 @@ def summary_create_item(proposal: dict, op: dict) -> str:
     label = op.get("labels", {}).get("en", "?")
     claims = op.get("claims", [])
     claims_str = ", ".join(f"{c['property']}={c['value']}" for c in claims)
-    purpose = op.get("purpose") or "as concept item for Wikifunctions lexeme lookups"
+    purpose = f" {op['purpose']}" if op.get("purpose") else ""
     return (
-        f"Create \u201c{label}\u201d ({claims_str}) {purpose}. "
+        f"Create \u201c{label}\u201d ({claims_str}){purpose}. "
         f"Proposal: {slug}. {AI_DISCLOSURE}"
     )
 
@@ -98,10 +103,16 @@ def summary_add_reference(proposal: dict, op: dict) -> str:
 def summary_add_sense(proposal: dict, op: dict) -> str:
     slug = proposal.get("slug", "?")
     gloss = op.get("glosses", {}).get("en", "?")
+    purpose = f" {op['purpose']}" if op.get("purpose") else ""
     return (
-        f"Add sense \u201c{gloss}\u201d to {op['lexeme']} for Z33668 "
-        f"multilingual lookups. Proposal: {slug}. {AI_DISCLOSURE}"
+        f"Add sense \u201c{gloss}\u201d to {op['lexeme']}{purpose}. "
+        f"Proposal: {slug}. {AI_DISCLOSURE}"
     )
+
+
+def summary_create_zobject(proposal: dict, op: dict, spec: dict) -> str:
+    what = op.get("summary") or f"New {zobject_specs.kind(spec)}: {spec.get('label', '?')}"
+    return f"{what}. Proposal: {proposal.get('slug', '?')}. {AI_DISCLOSURE}"
 
 
 def summary_update_description(proposal: dict, op: dict) -> str:
@@ -337,6 +348,10 @@ def resolve_placeholders(value: str, env: dict[str, str]) -> str:
     return _PLACEHOLDER_RE.sub(_sub, value)
 
 
+class GaveUp(RuntimeError):
+    """The wiki kept answering that it was too busy: the edit is known not to have landed."""
+
+
 def post_with_maxlag_retry(session, params: dict, post: dict) -> dict:
     """POST a write, retrying with exponential backoff on maxlag errors.
     maxlag is Wikidata's standard backpressure signal \u2014 when the cluster is
@@ -354,7 +369,7 @@ def post_with_maxlag_retry(session, params: dict, post: dict) -> dict:
             wait = min(wait * 2, MAXLAG_RETRY_WAIT_CAP)
             continue
         return r
-    raise RuntimeError(f"Gave up after {MAXLAG_MAX_RETRIES} maxlag retries; Wikidata cluster backed up. Try again later.")
+    raise GaveUp(f"Gave up after {MAXLAG_MAX_RETRIES} maxlag retries; Wikidata cluster backed up. Try again later.")
 
 
 # ------------------------- Dry-run printing -------------------------
@@ -434,7 +449,7 @@ def _fmt_snak(sp: dict, ents: dict) -> str:
     return f"{_fmt_q_or_placeholder(sp['property'], ents)} = {_fmt_value(sp, ents)}"
 
 
-def render_semantic_diff(proposal: dict, ents: dict) -> list[str]:
+def render_semantic_diff(proposal: dict, ents: dict, specs: dict | None = None) -> list[str]:
     """Render the proposal's ops as entity-level changes, not API calls.
     Shows before/after for the Wikidata data model."""
     out: list[str] = []
@@ -507,6 +522,12 @@ def render_semantic_diff(proposal: dict, ents: dict) -> list[str]:
                        f"   [{op['claim']}]")
             out.append(f"      + reference: " + "; ".join(_fmt_snak(sp, ents) for sp in op["reference"]))
 
+        elif op["op"] == "create_zobject":
+            spec = json.loads((specs or {})[op["spec"]])
+            out.append(f"Change {i} \u2014 CREATE {zobject_specs.kind(spec)} on Wikifunctions "
+                       f"({{{op.get('placeholder_id') or 'NEW_Z'}}})")
+            out += [f"  {ln}" for ln in zobject_specs.describe(spec)]
+
         else:
             out.append(f"Change {i} \u2014 {op['op']} (unrecognised op kind)")
 
@@ -534,208 +555,253 @@ def print_request(req: dict, prefix: str = "") -> None:
 
 # ------------------------- Apply driver -----------------------------
 
+OPS = ("create_item", "add_sense", "add_claim", "add_qualifier", "add_reference", "create_zobject")
+
+
 def load_proposal(arg: str) -> tuple[dict, Path]:
-    p = Path(arg)
-    if p.is_file():
-        return json.loads(p.read_text()), p
-    for candidate in PROPOSALS_DIR.glob(f"{arg}.json"):
-        return json.loads(candidate.read_text()), candidate
-    raise FileNotFoundError(f"No proposal found at {arg} or in {PROPOSALS_DIR}")
+    path = workspace.find_proposal(arg)
+    return json.loads(path.read_text()), path
 
 
-def apply_proposal(proposal: dict, path: Path, *, dry_run: bool) -> None:
-    ops = proposal.get("ops") or []
-    if not ops:
-        print("This proposal has no ops (investigate-only). Nothing to apply.")
-        return
+def load_specs(proposal: dict) -> dict[str, str]:
+    """Every spec file the proposal names, as text, so the review code covers what is in them."""
+    return {op["spec"]: workspace.find_spec(op["spec"]).read_text()
+            for op in proposal.get("ops") or [] if op["op"] == "create_zobject"}
 
-    # Semantic diff first \u2014 this is what the reviewer reads.
+
+def function_specs(proposal: dict, specs: dict[str, str]) -> dict[str, dict]:
+    """The functions this proposal makes, by placeholder."""
+    out = {}
+    for op in proposal["ops"]:
+        if op["op"] == "create_zobject" and op.get("placeholder_id"):
+            spec = json.loads(specs[op["spec"]])
+            if zobject_specs.kind(spec) == "function":
+                out[op["placeholder_id"]] = spec
+    return out
+
+
+def build_zobject(op: dict, specs: dict[str, str], env: dict[str, str], functions: dict[str, dict]) -> dict:
+    raw = json.loads(specs[op["spec"]])
+    spec = json.loads(resolve_placeholders(specs[op["spec"]], env))
+    made_here = _PLACEHOLDER_RE.fullmatch(str(raw.get("function_zid", "")))
+    return zobject_specs.emit(spec, functions.get(made_here.group(1)) if made_here else None)
+
+
+def check_ops(proposal: dict, specs: dict[str, str]) -> None:
+    """Everything that can be known to be wrong before the first edit: a bad op at the end of a proposal must not
+    be found with the rest of it already live."""
+    env: dict[str, str] = {}
+    functions = function_specs(proposal, specs)
+    for i, op in enumerate(proposal["ops"], 1):
+        try:
+            if op["op"] not in OPS:
+                raise ValueError(f"unknown op kind {op['op']!r}")
+            for text in (op.get("entity"), op.get("value"), op.get("lexeme")):
+                if isinstance(text, str) and op.get("value_type", "item") == "item":
+                    resolve_placeholders(text, env)
+            if op["op"] == "create_zobject":
+                build_zobject(op, specs, env, functions)
+        except (KeyError, ValueError) as e:
+            raise posting.Refused(f"op {i} ({op['op']}): {e.args[0] if e.args else e}") from e
+        if op.get("placeholder_id"):
+            env[op["placeholder_id"]] = f"Z{99900 + i}" if op["op"] == "create_zobject" else f"Q{99900 + i}"
+
+
+def request_for(proposal: dict, op: dict, env: dict[str, str]) -> dict:
+    """The Wikidata request for one op, its placeholders resolved."""
+    if op["op"] == "create_item":
+        return build_create_item(op, summary_create_item(proposal, op))
+    if op["op"] == "add_sense":
+        return build_add_sense(op["lexeme"], op["glosses"], summary_add_sense(proposal, op))
+    if op["op"] == "add_reference":
+        return build_add_reference(op["claim"], op["reference"], summary_add_reference(proposal, op))
+    value = resolve_placeholders(op["value"], env)
+    if op["op"] == "add_qualifier":
+        return build_add_qualifier(op["claim"], op, value, summary_add_qualifier(proposal, {**op, "value": value}))
+    entity = resolve_placeholders(op["entity"], env)
+    return build_add_claim(entity, op, value, summary_add_claim(proposal, op, value, entity))
+
+
+def precheck(op: dict, env: dict[str, str]) -> str | None:
+    """Read the live statement an op changes; the reason it must not be sent, else None."""
+    if op["op"] == "add_qualifier":
+        value = op["value"] if _PLACEHOLDER_RE.search(op["value"]) and not env else resolve_placeholders(op["value"], env)
+        return check_qualifier_target(op, value=value)
+    if op["op"] == "add_reference":
+        return check_qualifier_target(op, check_qualifier=False)
+    return None
+
+
+def result_of(op: dict, r: dict, env: dict[str, str]) -> tuple[dict, str | None]:
+    """What an answered edit made, as the file records it, and its new id if it has one."""
+    kind = op["op"]
+    if kind == "create_item":
+        made = r["entity"]["id"]
+        return {"op": kind, "placeholder": op.get("placeholder_id"), "result_qid": made}, made
+    if kind == "add_sense":
+        made = r["sense"]["id"]
+        return {"op": kind, "lexeme": op["lexeme"], "placeholder": op.get("placeholder_id"),
+                "result_sense_id": made}, made
+    if kind == "add_reference":
+        return {"op": kind, "entity": op["entity"], "claim": op["claim"],
+                "reference_hash": r.get("reference", {}).get("hash")}, None
+    out = {"op": kind, "entity": resolve_placeholders(op["entity"], env), "property": op["property"],
+           "value": resolve_placeholders(op["value"], env)}
+    out["claim_id" if kind == "add_claim" else "claim"] = (
+        r.get("claim", {}).get("id") if kind == "add_claim" else op["claim"])
+    return out, None
+
+
+def post_zobject(session, op: dict, obj: dict, summary: str) -> dict:
+    """Wikifunctions' answer in the shape the Wikidata ones have: `error`, or what was made."""
+    r = session.create(json.dumps(obj), summary)
+    if "error" in r:
+        return r
+    zid = r.get("wikilambda_edit", {}).get("title")
+    return {"zid": zid} if zid else {"error": {"code": "no-title", "info": json.dumps(r)[:500]}}
+
+
+def wikidata_session():
+    from wikidata_session import WikidataSession
+    session = WikidataSession()
+    session._login()
+    return session
+
+
+def wikifunctions_session():
+    from wikifunctions_edit import WikifunctionsSession, load_env
+    token = load_env().get("WF_OAUTH_TOKEN")
+    if not token:
+        raise posting.Refused("WF_OAUTH_TOKEN must be set in .env")
+    session = WikifunctionsSession(token)
+    session.get_csrf_token()
+    return session
+
+
+def post_ops(proposal: dict, journal: posting.Journal, specs: dict[str, str]) -> None:
+    """Send each op once, the journal saved before it goes and after it is answered."""
+    kinds = {op["op"] for op in proposal["ops"]}
+    wd = wikidata_session() if kinds - {"create_zobject"} else None
+    wf = wikifunctions_session() if "create_zobject" in kinds else None
+    functions, total = function_specs(proposal, specs), len(proposal["ops"])
+    for i, op in enumerate(proposal["ops"], 1):
+        print(f"\n  Op {i}/{total}: {op['op']}")
+        if journal.done(i):
+            print("    = landed in the earlier post; skipping")
+            continue
+        if op["op"] == "create_zobject":
+            obj = build_zobject(op, specs, journal.env, functions)
+            summary = summary_create_zobject(proposal, op, json.loads(specs[op["spec"]]))
+            journal.sent(i)
+            r = post_zobject(wf, op, obj, summary)
+        else:
+            if problem := precheck(op, journal.env):
+                raise RuntimeError(f"op {i} pre-check failed for {op['claim']}: {problem}")
+            req = request_for(proposal, op, journal.env)
+            if op["op"] == "add_claim":
+                entity, value = (resolve_placeholders(op[k], journal.env) for k in ("entity", "value"))
+                if claim_exists(entity, op["property"], value, op.get("value_type", "item"), op.get("precision")):
+                    print(f"    = already present on {entity}; skipping")
+                    journal.finish(i, {"op": "add_claim", "entity": entity, "property": op["property"],
+                                       "value": value, "skipped": "already present"})
+                    continue
+            journal.sent(i)
+            try:
+                r = post_with_maxlag_retry(wd, req["params"], req["post"])
+            except GaveUp as e:
+                r = {"error": {"code": "maxlag", "info": str(e)}}
+        if "error" in r:
+            journal.failed(i, r["error"])
+            raise RuntimeError(f"op {i} ({op['op']}) was refused by the wiki: {r['error']}")
+        if op["op"] == "create_zobject":
+            made = r["zid"]
+            result = {"op": op["op"], "placeholder": op.get("placeholder_id"), "spec": op["spec"], "result_zid": made}
+        else:
+            result, made = result_of(op, r, journal.env)
+        journal.finish(i, result, op.get("placeholder_id"), made)
+        print(f"    \u2713 {made or result.get('claim_id') or result.get('claim')}")
+        time.sleep(INTER_EDIT_SLEEP)
+
+
+def show(proposal: dict, specs: dict[str, str], code: str, payloads: bool) -> None:
     from wd_common import wbgetentities
     ref_ids = _gather_ref_ids(proposal)
     ents = wbgetentities(sorted(ref_ids), props="labels|descriptions|claims") if ref_ids else {}
-    print("Semantic diff (Wikidata entities after applying this proposal):")
-    for line in render_semantic_diff(proposal, ents):
+    print("Semantic diff (the wikis after applying this proposal):")
+    for line in render_semantic_diff(proposal, ents, specs):
         print(line)
-    if dry_run:
-        print("\n" + "-" * 72)
-        print("Raw API payloads (for debugging; the semantic view above is authoritative):")
-
-    session = None
-    if not dry_run:
-        from wikidata_session import WikidataSession
-        session = WikidataSession()
-        session._login()
-
-    placeholder_env: dict[str, str] = {}
-    op_results: list[dict] = []
-
-    for i, op in enumerate(ops, 1):
-        print(f"\n  Op {i}/{len(ops)}: {op['op']}")
-        if op["op"] == "create_item":
-            summary = summary_create_item(proposal, op)
-            req = build_create_item(op, summary)
-            print_request(req, prefix="    ")
-            if dry_run:
-                ph = op.get("placeholder_id")
-                if ph:
-                    placeholder_env[ph] = f"(would-be-Q for {ph})"
-            else:
-                r = post_with_maxlag_retry(session, req["params"], req["post"])
-                if "error" in r:
-                    raise RuntimeError(f"create_item failed: {r['error']}")
-                new_id = r["entity"]["id"]
-                ph = op.get("placeholder_id")
-                if ph:
-                    placeholder_env[ph] = new_id
-                op_results.append({"op": "create_item", "placeholder": ph,
-                                   "result_qid": new_id})
-                print(f"    \u2713 created {new_id}")
-                time.sleep(INTER_EDIT_SLEEP)
-
-        elif op["op"] == "add_sense":
-            summary = summary_add_sense(proposal, op)
-            req = build_add_sense(op["lexeme"], op["glosses"], summary)
-            print_request(req, prefix="    ")
-            if dry_run:
-                ph = op.get("placeholder_id")
-                if ph:
-                    placeholder_env[ph] = f"(would-be-new-sense-ID for {ph})"
-            else:
-                r = post_with_maxlag_retry(session, req["params"], req["post"])
-                if "error" in r:
-                    raise RuntimeError(f"add_sense failed: {r['error']}")
-                new_sense_id = r["sense"]["id"]
-                ph = op.get("placeholder_id")
-                if ph:
-                    placeholder_env[ph] = new_sense_id
-                op_results.append({"op": "add_sense", "lexeme": op["lexeme"],
-                                   "placeholder": ph,
-                                   "result_sense_id": new_sense_id})
-                print(f"    \u2713 sense added: {new_sense_id}")
-                time.sleep(INTER_EDIT_SLEEP)
-
-        elif op["op"] == "add_claim":
-            raw_entity = op["entity"]
-            raw_value = op["value"]
-            has_placeholder = bool(_PLACEHOLDER_RE.search(raw_entity) or
-                                   _PLACEHOLDER_RE.search(raw_value))
-            if has_placeholder and dry_run:
-                # Show placeholders as-is; don't try to build a real request.
-                summary = summary_add_claim(proposal, op, raw_value, raw_entity)
-                params = {"action": "wbcreateclaim", "entity": raw_entity,
-                          "property": op["property"], "snaktype": "value",
-                          "summary": summary,
-                          "bot": "0", "format": "json", "maxlag": "5"}
-                post = {"value": f"<{raw_value}> (placeholder; resolved after earlier op)"}
-                print_request({"params": params, "post": post}, prefix="    ")
-            else:
-                resolved_entity = resolve_placeholders(raw_entity, placeholder_env)
-                resolved_value = resolve_placeholders(raw_value, placeholder_env)
-                summary = summary_add_claim(proposal, op, resolved_value, resolved_entity)
-                value_type = op.get("value_type", "item")
-                req = build_add_claim(resolved_entity, op, resolved_value, summary)
-                print_request(req, prefix="    ")
-                if not dry_run and claim_exists(resolved_entity, op["property"],
-                                                resolved_value, value_type,
-                                                op.get("precision")):
-                    print(f"    = already present on {resolved_entity}; skipping")
-                    op_results.append({"op": "add_claim", "entity": resolved_entity,
-                                       "property": op["property"], "value": resolved_value,
-                                       "skipped": "already present"})
-                elif not dry_run:
-                    r = post_with_maxlag_retry(session, req["params"], req["post"])
-                    if "error" in r:
-                        raise RuntimeError(f"add_claim failed: {r['error']}")
-                    claim_id = r.get("claim", {}).get("id")
-                    op_results.append({"op": "add_claim", "entity": resolved_entity,
-                                       "property": op["property"], "value": resolved_value,
-                                       "claim_id": claim_id})
-                    print(f"    \u2713 claim added: {claim_id}")
-                    time.sleep(INTER_EDIT_SLEEP)
-        elif op["op"] == "add_qualifier":
-            # The value may name an item created earlier in this proposal.
-            unresolved = dry_run and bool(_PLACEHOLDER_RE.search(op["value"]))
-            value = op["value"] if unresolved else resolve_placeholders(op["value"], placeholder_env)
-            problem = check_qualifier_target(op, value=value)
-            if problem:
-                raise RuntimeError(f"add_qualifier pre-check failed for {op['claim']}: {problem}")
-            print(f"    pre-check ok: {op['claim']} is {op.get('statement_property')}={op.get('statement_value')}, "
-                  f"qualifier not yet present")
-            summary = summary_add_qualifier(proposal, {**op, "value": value})
-            if unresolved:
-                params = {"action": "wbsetqualifier", "claim": op["claim"],
-                          "property": op["property"], "snaktype": "value",
-                          "summary": summary, "bot": "0", "format": "json", "maxlag": "5"}
-                post = {"value": f"<{value}> (placeholder; resolved after earlier op)"}
-                print_request({"params": params, "post": post}, prefix="    ")
-            else:
-                req = build_add_qualifier(op["claim"], op, value, summary)
-                print_request(req, prefix="    ")
-            if not dry_run:
-                r = post_with_maxlag_retry(session, req["params"], req["post"])
-                if "error" in r:
-                    raise RuntimeError(f"add_qualifier failed: {r['error']}")
-                op_results.append({"op": "add_qualifier", "entity": op["entity"],
-                                   "claim": op["claim"], "property": op["property"],
-                                   "value": value})
-                print(f"    \u2713 qualifier added on {op['claim']}")
-                time.sleep(INTER_EDIT_SLEEP)
-        elif op["op"] == "add_reference":
-            problem = check_qualifier_target(op, check_qualifier=False)
-            if problem:
-                raise RuntimeError(f"add_reference pre-check failed for {op['claim']}: {problem}")
-            print(f"    pre-check ok: {op['claim']} is {op.get('statement_property')}={op.get('statement_value')}")
-            summary = summary_add_reference(proposal, op)
-            req = build_add_reference(op["claim"], op["reference"], summary)
-            print_request(req, prefix="    ")
-            if not dry_run:
-                r = post_with_maxlag_retry(session, req["params"], req["post"])
-                if "error" in r:
-                    raise RuntimeError(f"add_reference failed: {r['error']}")
-                op_results.append({"op": "add_reference", "entity": op["entity"],
-                                   "claim": op["claim"],
-                                   "reference_hash": r.get("reference", {}).get("hash")})
-                print(f"    \u2713 reference added on {op['claim']}")
-                time.sleep(INTER_EDIT_SLEEP)
-        else:
-            print(f"    (apply not yet implemented for op kind: {op['op']})")
-
-    if not dry_run:
-        proposal.setdefault("posted", {})
-        proposal["posted"] = {
-            "posted_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-            "ops": op_results,
-            "placeholder_env": placeholder_env,
-        }
-        proposal["status"] = "posted"
-        path.write_text(json.dumps(proposal, indent=2, ensure_ascii=False) + "\n")
-        print(f"\nUpdated {path}")
+    problems = [f"op {i}: {why}" for i, op in enumerate(proposal["ops"], 1) if (why := precheck(op, {}))]
+    if payloads:
+        print("\n" + "-" * 72 + "\nRaw API payloads (the diff above is authoritative):")
+        env = {op["placeholder_id"]: f"<{op['placeholder_id']}>" for op in proposal["ops"] if op.get("placeholder_id")}
+        for i, op in enumerate(proposal["ops"], 1):
+            if op["op"] != "create_zobject":
+                print(f"\n  Op {i}: {op['op']}")
+                print_request(request_for(proposal, op, env), prefix="    ")
+    print("\n" + "-" * 72)
+    print(f"Every edit summary ends: {AI_DISCLOSURE}")
+    if problems:
+        print("Not postable as it stands:\n  " + "\n  ".join(problems))
+    print(f"Review code: {code}")
 
 
-def main():
+def main() -> int:
     global MAXLAG
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    # No shortened options: `--app` would post without matching the ask rule on `--apply` (.claude/settings.json).
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     ap.add_argument("path", nargs="?")
     ap.add_argument("--slug")
-    ap.add_argument("--apply", action="store_true",
-                    help="Actually post to Wikidata. Default is dry-run.")
+    ap.add_argument("--show-payload", action="store_true", help="also show the raw API payloads")
+    ap.add_argument("--apply", action="store_true", help="Actually post. Default is to show the proposal only.")
+    ap.add_argument("--reviewed", metavar="CODE", help="the review code of what the person read")
+    ap.add_argument("--resume", action="store_true", help="take up a post that stopped partway")
+    ap.add_argument("--unanswered", metavar="ANSWER",
+                    help="with --resume, for an edit sent and never answered: `lost`, or `landed:ID`")
     ap.add_argument("--maxlag", default=MAXLAG,
                     help=f"maxlag seconds sent with each write (default {MAXLAG}).")
     args = ap.parse_args()
     MAXLAG = args.maxlag
-
     if not args.path and not args.slug:
         ap.error("Specify a proposal path or --slug")
 
-    proposal, path = load_proposal(args.path or args.slug)
-    dry_run = not args.apply
-
-    mode = "DRY RUN" if dry_run else "APPLYING"
-    print(f"{'=' * 72}")
-    print(f"{mode}: {proposal.get('slug', '?')} (status={proposal.get('status', '?')})")
-    print(f"{'=' * 72}")
-    apply_proposal(proposal, path, dry_run=dry_run)
+    try:
+        proposal, path = load_proposal(args.path or args.slug)
+        print("=" * 72)
+        print(f"{'POSTING' if args.apply else 'FOR REVIEW'}: {proposal.get('slug', '?')} "
+              f"({workspace.state(proposal)})")
+        print("=" * 72)
+        if not proposal.get("ops"):
+            print("This proposal has no ops (investigate-only). Nothing to apply.")
+            return 0
+        specs = load_specs(proposal)
+        code = posting.review_code(proposal, specs, AI_DISCLOSURE)
+        if not args.apply:
+            check_ops(proposal, specs)
+            show(proposal, specs, code, args.show_payload)
+            return 0
+        posting.check(proposal, code, args.reviewed, args.resume)
+        check_ops(proposal, specs)
+        journal = posting.Journal(proposal, path, code)
+        if n := journal.unanswered():
+            if not args.unanswered:
+                raise posting.Refused(
+                    f"op {n} was sent and its answer never came, so it may be live. Look at the account's "
+                    "contributions, then add --unanswered lost, or --unanswered landed:ID")
+            journal.settle(n, args.unanswered, proposal["ops"][n - 1].get("placeholder_id"))
+        post_ops(proposal, journal, specs)
+        journal.close()
+        print(f"\nPosted. Recorded in {path}")
+        if any(op["op"] == "create_zobject" for op in proposal["ops"]):
+            print("New implementations and testers are not connected: the person connects them on the function's page.")
+        return 0
+    except (posting.Refused, FileNotFoundError) as e:
+        print(f"wd_apply: nothing sent: {e}", file=sys.stderr)
+        return 2
+    except RuntimeError as e:
+        print(f"wd_apply: stopped: {e}\nWhat landed is recorded in the proposal; `--resume` takes it up.",
+              file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

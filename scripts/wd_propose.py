@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Review a proposed Wikidata edit (or set of edits) with auto-pulled context.
 
-Takes a proposal file (JSON in proposals/) and renders:
+Takes a proposal file (JSON in the workspace's proposals/) and renders:
   1. The proposed operations in full, with every P/Q/L id labelled
   2. Baseline context relevant to each op type \u2014 e.g. for a new
      Q-item, what similar items already exist; for an add_claim on a
@@ -39,7 +39,7 @@ from wd_common import (
     senses_for_lemma, sample_p5137_backlinks, parent_chain,
 )
 
-PROPOSALS_DIR = Path(__file__).parent.parent / "proposals"
+import workspace
 
 HR = "\u2500" * 72
 HR_HEAVY = "\u2501" * 72
@@ -48,12 +48,8 @@ HR_HEAVY = "\u2501" * 72
 # ------------------------- Proposal loading -------------------------
 
 def load_proposal(arg: str) -> tuple[dict, Path]:
-    p = Path(arg)
-    if p.is_file():
-        return json.loads(p.read_text()), p
-    for candidate in PROPOSALS_DIR.glob(f"{arg}.json"):
-        return json.loads(candidate.read_text()), candidate
-    raise FileNotFoundError(f"No proposal found at {arg} or in {PROPOSALS_DIR}")
+    path = workspace.find_proposal(arg)
+    return json.loads(path.read_text()), path
 
 
 # ------------------------- Context rendering -------------------------

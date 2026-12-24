@@ -1,6 +1,7 @@
 docs/exemplar-items.md
 .env
-.claude/
+.claude/*
+!.claude/settings.json
 .browser-profile/
 .ruby-lsp/
 __pycache__/
@@ -8,8 +9,9 @@ __pycache__/
 cache/
 upstream/
 
-# In-progress proposal files are session-local working artifacts;
-# only the curated examples/ and the README are checked in.
+# A person's own work (scripts/workspace.py): a repository of its own, never
+# the harness's. proposals/ here holds only the README and the examples.
+/workspace/
 proposals/*
 !proposals/examples/
 !proposals/examples/**

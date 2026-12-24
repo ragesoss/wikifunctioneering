@@ -1,4 +1,4 @@
-# Wikidata edit proposals
+# Edit proposals: Wikidata and Wikifunctions
 
 When a change to Wikidata comes up in any context — a missing lexeme
 sense link, an incorrect P5137 target, a new concept we need to host a
@@ -20,13 +20,19 @@ utility scripts directly (`wd_inspect`, `wd_pattern`, `wd_senses`,
 
 ## The data model
 
-A **proposal** is a JSON file at `proposals/<slug>.json`:
+A **proposal** is a JSON file at `proposals/<slug>.json` in your
+**workspace**, a repository of your own that the harness never tracks
+(`scripts/workspace.py`: `init` makes it at `workspace/`, or wherever
+`WF_WORKSPACE` says; run bare, it lists every proposal and its state). One
+proposal is one item or one function plus whatever it needs, so that one
+reading and one yes cover something whole:
 
 ```
 {
   "slug": "<slug>",                    // matches the filename
   "kind": "<shape>",                   // free-form; e.g. new_concept_item, investigate
   "status": "draft" | "posted",
+  "topic": "...",                      // optional; what it is for, in your own project's terms
   "rationale": "Prose. What, why, what we considered.",
   "probes": {                          // optional; see "Probes" below
     "related_lemmas": [...],
@@ -40,8 +46,10 @@ A **proposal** is a JSON file at `proposals/<slug>.json`:
 }
 ```
 
-Every field except `slug` and `ops` is optional. Status progresses
-`draft → posted` automatically when `wd_apply.py --apply` succeeds.
+Every field except `slug` and `ops` is optional. `wd_apply.py` sets the
+status itself: `posted` when every edit has landed. While a post is under
+way, or if it stops partway, the file carries a `posting` block and
+`workspace.py` calls it `partial`.
 
 ## Before proposing a new Q-item: don't duplicate
 
@@ -176,30 +184,45 @@ the citation.
 
 ## Workflow
 
-1. **Draft** `proposals/<slug>.json` by copying one of the templates in
-   `proposals/examples/`.
-2. **Review:** `python scripts/wd_propose.py --slug <slug>`
+1. **Draft** the JSON in the workspace's `proposals/`, starting from one of
+   the templates in this repository's `proposals/examples/`.
+2. **Research:** `python3 scripts/wd_propose.py --slug <slug>`
    - Shows the proposal with every P/Q/L id labelled.
    - Auto-pulls fast context (parent concepts, one-hop classification).
    - Lists available slow probes; opt in with `--with name[,name…]`
      or `--full`.
-   - Iterate the proposal file based on what the review surfaces.
-3. **Dry-run:** `python scripts/wd_apply.py --slug <slug>`
-   - Shows a **semantic diff** — entities/triples that will exist on
-     Wikidata after the apply, with labels resolved.
-   - Shows raw API payloads below for debugging.
-   - **Paste the semantic-diff section into the conversation** so the
-     user can approve or redirect before you apply. The user is the
-     reviewer; hiding the diff behind a summary defeats the paper-
-     trail purpose of the dry-run step. Raw API payloads can be
-     omitted unless something looks off.
-4. **Apply:** `python scripts/wd_apply.py --slug <slug> --apply`
-   - Logs in via bot password from `.env`.
-   - Posts each op in order; resolves placeholders (e.g.
-     `{NEW_CANCEL}`) to real IDs returned by earlier ops.
-   - Updates the proposal file with a `posted` block recording
-     timestamp, op results, and placeholder resolutions.
-   - Retries with exponential backoff on `maxlag` errors.
+   - Iterate the proposal file based on what this surfaces.
+3. **Show:** `python3 scripts/wd_apply.py --slug <slug>`
+   - Prints a **semantic diff** — the entities and statements that will
+     exist after the post, labels resolved — and a **review code**.
+   - Checks what can be checked first: every placeholder, every function
+     spec, and that a statement to be qualified is the one expected.
+   - **Paste the semantic diff into the conversation.** The person is the
+     reviewer and answers for the edit; hiding the diff behind a summary
+     defeats the step. `--show-payload` adds the raw requests.
+4. **Post**, once the person has said yes to that proposal:
+   `python3 scripts/wd_apply.py --slug <slug> --apply --reviewed <code>`
+   - Refused if the proposal, a spec it names or the disclosure line has
+     changed since the code was printed, or if it was already posted.
+     Refused is refused: show it again, never work round it.
+   - Posts each op in order, resolves placeholders (e.g. `{NEW_CANCEL}`) to
+     the IDs earlier ops returned, and records each result in the file as
+     it lands.
+   - `.claude/settings.json` makes Claude Code ask the person before this
+     command and the other writing scripts, in every permission mode.
+5. **Read back:** `python3 scripts/wd_followup.py --slug <slug>`, and commit
+   the proposal in the workspace. Without `--slug` it reads every posted
+   proposal: run it at the start of a session. An edit that is gone was
+   probably reverted. Find out why, and make no more of its kind until the
+   person has decided what to do.
+
+### When a post stops partway
+
+`--resume`, with the same code, skips what landed and keeps the IDs it made.
+If the connection dropped after an edit was sent and before the answer came,
+it may or may not be live. The script says so and stops: look at the
+account's contributions, then add `--unanswered lost`, or
+`--unanswered landed:<the new ID>`.
 
 ## Op vocabulary
 
@@ -220,6 +243,10 @@ All ops have an `op` discriminator. The apply script dispatches on it.
   ]
 }
 ```
+
+An optional `"purpose": "for ..."` (here and on `add_sense`) goes in the
+public edit summary. Leave it out unless it is true and useful to a stranger
+reading the item's history.
 
 Creates a new Q-item via `wbeditentity new=item`. Returns the new
 Q-ID, which is stored in the placeholder environment so subsequent
@@ -308,6 +335,22 @@ When the statement being qualified isn't item-valued, give
 Adds one reference block to an existing statement via
 `wbsetreference`, with the same statement pre-check as `add_qualifier`.
 
+### `create_zobject`
+
+```json
+{ "op": "create_zobject", "placeholder_id": "NEW_FN",
+  "spec": "zobjects/x.func.json", "summary": "New function: ..." }
+```
+
+A new Wikifunctions function, composition or tester from one of the spec
+files `wf.rb` takes (CLAUDE.md, step 8), found in the workspace first. A
+composition or tester of a function made earlier in the same proposal names
+it `{NEW_FN}` and its inputs `{NEW_FN}K1`. The diff shows the composition as
+a tree and each test's call and expected value, and the specs' contents are
+part of the review code. New implementations and testers land disconnected:
+connecting them is the person's step on the function's page. Changing an
+existing object is not an op.
+
 ### Value types, qualifiers, references
 
 A value anywhere — a claim's main value, a qualifier, a reference snak —
@@ -365,8 +408,7 @@ python scripts/wd_propose.py --slug <slug> --full
   lag often hovers around 5–8s for stretches; `--maxlag N` raises the
   threshold for a small supervised batch, but waiting is usually enough.
 - `add_claim` checks whether the entity already has that statement and
-  skips it if so, so rerunning a proposal after a partial failure is
-  safe.
+  skips it if so.
 - Auth: a Wikidata bot password (`WD_BOT_USERNAME`/`WD_BOT_PASSWORD`)
   if set, otherwise the Wikimedia OAuth 2 token `WF_OAUTH_TOKEN`, which
   edits as the owner's own account.
@@ -393,4 +435,4 @@ For ad-hoc Wikidata questions that don't warrant a proposal:
 - `wd_senses.py <lemma>...` — lexeme senses with P5137 targets.
 - `wd_search.py "text"` — label search with noise filtered.
 
-See `proposals/README.md` for the workflow-facing quick reference.
+See `proposals/README.md` for the shipped examples.

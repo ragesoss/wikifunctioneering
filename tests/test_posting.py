@@ -225,6 +225,14 @@ def test_followup_tells_a_standing_edit_from_a_lost_one():
     assert say(op="create_zobject", result_zid="Z7") == F.THERE and say(op="create_zobject", result_zid="Z8") == F.GONE
 
 
+def test_a_settled_loss_is_counted_and_not_reported(monkeypatch):
+    import wd_followup as F
+    monkeypatch.setattr(F, "wbgetentities", lambda *a, **k: {"Q1": {"id": "Q1", "claims": {}}})
+    lost = {"posted": {"ops": [{"op": "add_claim", "entity": "Q1", "property": "P31", "value": "Q2", "claim_id": "Q1$a"}]}}
+    rows = F.read_back({"new": lost, "old": {**lost, "settled": "undone; redone as old-v2"}})
+    assert {r["slug"]: r["state"] for r in rows} == {"new": F.GONE, "old": F.SETTLED}
+
+
 def test_claude_code_asks_before_every_writing_script():
     """The rules as Claude Code matches them: `*` is any run of characters, the whole command compared."""
     from fnmatch import fnmatchcase

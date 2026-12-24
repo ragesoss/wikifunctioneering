@@ -4,14 +4,17 @@
 A reverted edit is the community saying something, and it is easy to miss:
 two of this harness's first proposals were undone within hours. This reads
 every posted proposal's edits (one request for each 50 entities, no login) and
-names those that are gone, with the last edits to the page that lost them.
+names those that are gone, with what was done to the page straight after.
+
+Once a loss is understood, write why in the proposal, as `"settled": "..."`: it
+is then counted and no longer reported, so a new loss stands out.
 
 Usage:
     python3 scripts/wd_followup.py                  # every posted proposal
     python3 scripts/wd_followup.py --slug X         # one, straight after posting it
     python3 scripts/wd_followup.py --json
 
-Exit 1 when anything is gone, 0 when all of it stands. An edit recorded without
+Exit 1 when anything is gone and not settled, else 0. An edit recorded without
 an id (an old proposal, or one confirmed by hand) is said to be unchecked.
 """
 from __future__ import annotations
@@ -25,7 +28,7 @@ import workspace
 from config import WF_API, WIKIDATA_API
 from wd_common import _http_get_json, wbgetentities
 
-THERE, GONE, UNCHECKED = "there", "gone", "unchecked"
+THERE, GONE, SETTLED, UNCHECKED = "there", "gone", "gone and settled", "unchecked"
 
 
 def entity_of(result: dict) -> str | None:
@@ -75,10 +78,12 @@ def live_zids(zids: list[str]) -> set[str]:
     return out
 
 
-def last_edits(page: str, limit: int = 4) -> list[str]:
+def next_edits(page: str, since: str, limit: int = 6) -> list[str]:
+    """The page's edits from the post on: ours, then whatever undid them."""
     title = f"Lexeme:{page}" if page.startswith("L") else page
     q = urllib.parse.urlencode({"action": "query", "prop": "revisions", "titles": title, "rvlimit": limit,
-                                "rvprop": "timestamp|user|comment", "format": "json", "formatversion": "2"})
+                                "rvdir": "newer", "rvstart": since, "rvprop": "timestamp|user|comment",
+                                "format": "json", "formatversion": "2"})
     pages = _http_get_json(f"{WIKIDATA_API}?{q}")["query"]["pages"]
     return [f"{r['timestamp'][:16]} {r.get('user', '?')}: {r.get('comment', '')[:140]}"
             for r in pages[0].get("revisions", [])]
@@ -90,10 +95,15 @@ def read_back(proposals: dict[str, dict]) -> list[dict]:
     zids = sorted({r["result_zid"] for _, r in edits if r.get("result_zid")})
     ents = wbgetentities(pages, props="claims|labels") if pages else {}
     live = live_zids(zids) if zids else set()
-    return [{"slug": slug, "op": r["op"], "on": r.get("result_zid") or r.get("result_sense_id") or r.get("result_qid")
+    settled = {slug for slug, p in proposals.items() if p.get("settled")}
+    rows = [{"slug": slug, "op": r["op"], "on": r.get("result_zid") or r.get("result_sense_id") or r.get("result_qid")
              or r.get("entity"), "what": f"{r['property']}={r.get('value')}" if r.get("property") else "",
              "page": entity_of(r), "state": verdict(r, ents, live)}
             for slug, r in edits if r.get("op")]
+    for row in rows:
+        if row["state"] == GONE and row["slug"] in settled:
+            row["state"] = SETTLED
+    return rows
 
 
 def main() -> int:
@@ -102,18 +112,19 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     slugs = [args.slug] if args.slug else [r["slug"] for r in workspace.survey() if r["state"] == "posted"]
-    rows = read_back({s: json.loads(workspace.find_proposal(s).read_text()) for s in slugs})
+    proposals = {s: json.loads(workspace.find_proposal(s).read_text()) for s in slugs}
+    rows = read_back(proposals)
     gone = [r for r in rows if r["state"] == GONE]
     if args.json:
         print(json.dumps(rows, indent=2))
         return 1 if gone else 0
-    count = {s: sum(r["state"] == s for r in rows) for s in (THERE, GONE, UNCHECKED)}
+    count = {s: sum(r["state"] == s for r in rows) for s in (THERE, GONE, SETTLED, UNCHECKED)}
     print(f"{len(rows)} edits in {len(slugs)} proposals: " + ", ".join(f"{n} {s}" for s, n in count.items() if n))
     for r in gone:
         print(f"  GONE  {r['slug']}: {r['op']} on {r['on']} {r['what']}")
-    for page in sorted({r["page"] for r in gone if r["page"]}):
-        print(f"  {page}'s last edits:")
-        for line in last_edits(page):
+    for page, slug in sorted({(r["page"], r["slug"]) for r in gone if r["page"]}):
+        print(f"  {page} from {slug}'s last edit on:")
+        for line in next_edits(page, proposals[slug]["posted"]["posted_at"]):
             print(f"    {line}")
     return 1 if gone else 0
 

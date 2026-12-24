@@ -215,6 +215,8 @@ the citation.
    proposal: run it at the start of a session. An edit that is gone was
    probably reverted. Find out why, and make no more of its kind until the
    person has decided what to do.
+   Then write what happened in the proposal, as
+   `"settled": "..."`, and it is no longer reported.
 
 ### When a post stops partway
 

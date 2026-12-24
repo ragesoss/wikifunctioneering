@@ -374,7 +374,7 @@ Read these docs for detailed knowledge:
 - `docs/future-helpers.md` — Helper functions identified but not yet created
 - `docs/browser-automation-strategies.md` — Durable rules for driving the Wikifunctions UI, Codex/Vue gotchas, structured literal handling
 - `docs/wikimedia-contribution.md` — How to submit platform-side changes (function-orchestrator / function-schemata MRs, Phab tasks, paired-submodule flow)
-- `docs/wikidata-edit-proposals.md` — Proposing, posting and reading back edits to Wikidata (new Q-items, statements, lexeme senses) and Wikifunctions (new functions, compositions, testers). Uses `scripts/wd_propose.py`, `scripts/wd_apply.py` and `scripts/wd_followup.py`; proposals live in the workspace.
+- `docs/wikidata-edit-proposals.md` — Proposing, posting and reading back edits to Wikidata (new Q-items, statements, lexeme senses) and Wikifunctions (new functions, compositions, testers). Uses `scripts/wd_propose.py`, `scripts/review.py` (the review page), `scripts/wd_apply.py` and `scripts/wd_followup.py`; proposals live in the workspace.
 - `zobjects/examples/` — A function's JSON specs: the shell, its composition and a tester (`.func.json`, `.comp.json`, `.tester.json`)
 
 ## Key concepts to remember

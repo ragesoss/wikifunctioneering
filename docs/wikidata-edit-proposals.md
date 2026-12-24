@@ -197,9 +197,16 @@ the citation.
      exist after the post, labels resolved — and a **review code**.
    - Checks what can be checked first: every placeholder, every function
      spec, and that a statement to be qualified is the one expected.
-   - **Paste the semantic diff into the conversation.** The person is the
-     reviewer and answers for the edit; hiding the diff behind a summary
-     defeats the step. `--show-payload` adds the raw requests.
+   - **The person reads all of it**, for they answer for the edit; a summary
+     in its place defeats the step. Give them the review page, or paste the
+     whole semantic diff into the conversation. `--show-payload` adds the raw
+     requests.
+   - **The review page:** `python3 scripts/review.py --open`, on this machine
+     only, shows each proposal set against the live item: what would be added
+     beside what is there, the evidence, the open questions, the public edit
+     summaries, and the same review code. It cannot post. Its "Copy approval"
+     gives the person the words to paste into the chat, code included. Run it
+     with the same `CLAUDE_MODEL` as `wd_apply.py`, or the codes will differ.
 4. **Post**, once the person has said yes to that proposal:
    `python3 scripts/wd_apply.py --slug <slug> --apply --reviewed <code>`
    - Refused if the proposal, a spec it names or the disclosure line has

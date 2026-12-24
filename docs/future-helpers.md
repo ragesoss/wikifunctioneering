@@ -50,8 +50,7 @@ Z28297: value of claim
 > (`haswbstatement:P=Q` over lexemes, sense statements included), so a
 > string→sense lookup can be composed today when the target senses share
 > a sense-level statement such as P9488 "field of usage": search by that
-> statement, filter the returned references by lemma, pick the sense. See
-> `docs/session-notes/2026-09-11-solfege-sargam-via-sense-search.md`; the
+> statement, filter the returned references by lemma, pick the sense. The
 > resulting helper is **Z41804 "lexeme sense for word in field of usage"**
 > (with Z41793 / Z41797 / Z41801 underneath). A true
 > lemma search (below) is still worth having upstream for words with no

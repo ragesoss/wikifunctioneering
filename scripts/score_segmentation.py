@@ -18,7 +18,7 @@ import urllib.request
 
 from config import WF_API, USER_AGENT
 
-DATA = os.path.join(os.path.dirname(__file__), "..", "zobjects",
+DATA = os.path.join(os.path.dirname(__file__), "..", "zobjects", "examples",
                     "sentence_segmentation_golden_rules.json")
 
 

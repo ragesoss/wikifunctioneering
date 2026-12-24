@@ -6,8 +6,7 @@ debugging-oriented — you don't need it for a happy-path run, but reach
 for it whenever a UI step is slow, fails, or silently produces the
 wrong result.
 
-See also: `docs/session-notes/` for dated incident logs that motivated
-each rule below.
+Each rule below came from an incident in a real session.
 
 ## Rules that produce the biggest wins
 

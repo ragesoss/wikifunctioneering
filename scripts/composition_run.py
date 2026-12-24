@@ -7,8 +7,8 @@ prototype and validate compositions before implementing them.
 
 Usage:
     # Run with inline inputs:
-    python scripts/composition_run.py zobjects/frequency_of_pitch.comp.json \
-      --inputs '{"pitch class": "A", "octave": 4, "pitch standard": {"fetch": "Q17087764"}}'
+    python scripts/composition_run.py zobjects/examples/frequency_of_midi_note.comp.json \
+      --inputs '{"midi note number": 69, "pitch standard": {"fetch": "Q17087764"}}'
 
     # Run with inputs from a file:
     python scripts/composition_run.py zobjects/my.comp.json --inputs-file test_inputs.json

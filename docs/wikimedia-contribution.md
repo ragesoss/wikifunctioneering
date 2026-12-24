@@ -6,10 +6,8 @@ this project depends on:
 - `gitlab.wikimedia.org/repos/abstract-wiki/wikifunctions/function-schemata`
 - `gitlab.wikimedia.org/repos/abstract-wiki/wikifunctions/function-orchestrator`
 
-Written after first-time submission on 2026-04-18 (see
-`docs/session-notes/2026-04-18-submission.md` for the session-specific
-record this distills from). Update this doc whenever the process
-shifts.
+Written after first-time submission on 2026-04-18. Update this doc
+whenever the process shifts.
 
 ## Where the code actually lives
 

@@ -7,8 +7,7 @@
 # browser — that wikilambda-* rights weren't in $wgGrantPermissions, so
 # OAuth/bot tokens got Z557 — NO LONGER HOLDS. OAuth-scoped tokens now
 # carry the full wikilambda-* right set, so standalone HTTP creates/edits
-# work via `scripts/wikifunctions_edit.py` (see docs/session-notes/
-# 2026-07-10-oauth-api-edits.md). Prefer that headless path for new work.
+# work via `scripts/wikifunctions_edit.py`. Prefer that headless path for new work.
 #
 # This in-browser module is retained for the Selenium build path and for
 # the ONE thing the token still can't do: editing a function that already

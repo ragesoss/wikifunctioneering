@@ -2,7 +2,7 @@
 # frozen_string_literal: true
 
 # Generate Z20 tester ZObjects for Z18522 "segment sentences" from the
-# golden-rules data file (zobjects/sentence_segmentation_golden_rules.json).
+# golden-rules data file (zobjects/examples/sentence_segmentation_golden_rules.json).
 #
 # Each tester follows the pattern locked in on GR1:
 #   Z20K1 = Z18522
@@ -20,7 +20,7 @@
 require 'json'
 require_relative 'wf_zobject_emitter'
 
-DATA = File.expand_path('../../zobjects/sentence_segmentation_golden_rules.json', __FILE__)
+DATA = File.expand_path('../../zobjects/examples/sentence_segmentation_golden_rules.json', __FILE__)
 TARGET = 'Z18522'
 
 # Short concept labels (generator prepends "GR<n> "; all stay < 50 chars).

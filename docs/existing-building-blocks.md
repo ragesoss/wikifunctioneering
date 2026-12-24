@@ -245,8 +245,7 @@ full lexeme objects through Z28316 crashes the WASM evaluator (Z573).
 | Z19293 | lemmas of lexeme | Z6005 → Z12 | All lemmas; combine with Z30972 "multilingual text includes string" (Z12, Z6 → Boolean) — but that path hit Z530 for one input in testing |
 | Z28316 | filter with second common element | fn: Z8 (T, U → Boolean), List of T, U → List of T | The general filter; keep T small (references, not fetched entities) |
 
-Helpers built on these (created 2026-09-11; specs in `zobjects/`, design in
-`docs/session-notes/2026-09-11-solfege-sargam-via-sense-search.md`):
+Helpers built on these (created 2026-09-11):
 
 | ZID | Name | Signature | Notes |
 |-----|------|-----------|-------|

@@ -18,8 +18,7 @@ python3 scripts/workspace.py         # where it is, and each proposal's state
 - `session-notes/` — dated notes
 
 Commands below that name `zobjects/my.comp.json` mean a path in the
-workspace. The `zobjects/` and `docs/session-notes/` at the top of this
-repository are earlier work, kept for reference: add nothing to them.
+workspace. `zobjects/examples/` and `proposals/examples/` here show the formats.
 
 Something learned that would help anyone (a tool's quirk, a community norm)
 belongs in this repository's `docs/`, written without the project it came from.
@@ -177,9 +176,8 @@ such as changing an existing object, and each needs the person's yes.
 
 As of 2026-07-10 the OAuth token in `.env` (`WF_OAUTH_TOKEN`) carries the
 full `wikilambda-*` right set, so compositions and testers can be created
-and edited with a plain HTTP call. (This used to return `Z557` — that
-server-side restriction is gone; see
-`docs/session-notes/2026-07-10-oauth-api-edits.md`.) Emit the ZObject from
+and edited with a plain HTTP call. (This used to return `Z557`; that
+server-side restriction is gone.) Emit the ZObject from
 the **same spec files** the browser path uses, then POST:
 
 ```bash
@@ -376,8 +374,7 @@ Read these docs for detailed knowledge:
 - `docs/browser-automation-strategies.md` — Durable rules for driving the Wikifunctions UI, Codex/Vue gotchas, structured literal handling
 - `docs/wikimedia-contribution.md` — How to submit platform-side changes (function-orchestrator / function-schemata MRs, Phab tasks, paired-submodule flow)
 - `docs/wikidata-edit-proposals.md` — Proposing, posting and reading back edits to Wikidata (new Q-items, statements, lexeme senses) and Wikifunctions (new functions, compositions, testers). Uses `scripts/wd_propose.py`, `scripts/wd_apply.py` and `scripts/wd_followup.py`; proposals live in the workspace.
-- `docs/session-notes/` — Dated notes from earlier sessions, including what worked and what didn't; new ones go in the workspace
-- `zobjects/` — Earlier JSON specs for functions, compositions, and testers (`.func.json`, `.comp.json`, `.tester.json`), useful as examples
+- `zobjects/examples/` — A function's JSON specs: the shell, its composition and a tester (`.func.json`, `.comp.json`, `.tester.json`)
 
 ## Key concepts to remember
 

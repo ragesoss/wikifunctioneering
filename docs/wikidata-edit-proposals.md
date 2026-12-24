@@ -209,7 +209,9 @@ the citation.
      the IDs earlier ops returned, and records each result in the file as
      it lands.
    - `.claude/settings.json` makes Claude Code ask the person before this
-     command and the other writing scripts, in every permission mode.
+     command and the other writing scripts, in every permission mode. Codex
+     has no such rule, so the scripts refuse to write from a Codex shell:
+     there, give the person the command and they run it in their own terminal.
 5. **Read back:** `python3 scripts/wd_followup.py --slug <slug>`, and commit
    the proposal in the workspace. Without `--slug` it reads every posted
    proposal: run it at the start of a session. An edit that is gone was

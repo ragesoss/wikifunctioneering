@@ -779,6 +779,7 @@ def main() -> int:
             check_ops(proposal, specs)
             show(proposal, specs, code, args.show_payload)
             return 0
+        posting.person_only()
         posting.check(proposal, code, args.reviewed, args.resume)
         check_ops(proposal, specs)
         journal = posting.Journal(proposal, path, code)

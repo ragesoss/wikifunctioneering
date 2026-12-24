@@ -35,6 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import posting
 from config import WF_API, USER_AGENT, AI_DISCLOSURE
 
 
@@ -229,6 +230,12 @@ def main():
         print(f"ZObject ({len(zobject_json)} bytes):", file=sys.stderr)
         print(json.dumps(zobject, indent=2))
         return
+
+    try:
+        posting.person_only()
+    except posting.Refused as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
 
     # Authenticate and execute
     env = load_env()

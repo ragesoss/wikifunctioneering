@@ -39,6 +39,8 @@ def claim(n):
 @pytest.fixture
 def run(ws, monkeypatch, capsys):
     monkeypatch.setattr(wd_apply, "INTER_EDIT_SLEEP", 0)
+    for name in ("CODEX_THREAD_ID", "CODEX_SESSION_ID"):  # the tests may themselves be run from Codex
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(wd_apply, "claim_exists", lambda *a, **k: False)
     monkeypatch.setattr("wd_common.wbgetentities", lambda *a, **k: {})
 
@@ -231,6 +233,20 @@ def test_a_settled_loss_is_counted_and_not_reported(monkeypatch):
     lost = {"posted": {"ops": [{"op": "add_claim", "entity": "Q1", "property": "P31", "value": "Q2", "claim_id": "Q1$a"}]}}
     rows = F.read_back({"new": lost, "old": {**lost, "settled": "undone; redone as old-v2"}})
     assert {r["slug"]: r["state"] for r in rows} == {"new": F.GONE, "old": F.SETTLED}
+
+
+def test_nothing_is_written_from_a_codex_shell(ws, run, monkeypatch, tmp_path):
+    write(ws, ITEM)
+    code = code_of(run)
+    monkeypatch.setenv("CODEX_THREAD_ID", "t")
+    assert run("--slug", "tune")[0] == 0  # showing is the lane's
+    rc, text = run("--slug", "tune", "--apply", "--reviewed", code)
+    assert rc == 2 and "own terminal" in text
+    (tmp_path / "z.json").write_text("{}")
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    for cmd in (["python3", "wikifunctions_edit.py", "create", "--file", str(tmp_path / "z.json")], ["ruby", "wf.rb", "x"]):
+        r = subprocess.run(cmd, cwd=scripts, capture_output=True, text=True)
+        assert r.returncode and "own terminal" in r.stderr, cmd
 
 
 def test_claude_code_asks_before_every_writing_script():

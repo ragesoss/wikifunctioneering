@@ -18,6 +18,11 @@
 #                    auto picks api for edits (spec has
 #                    implementation_zid or tester_zid) and ui otherwise.
 
+# In Codex the person runs this themselves (scripts/posting.py, person_only).
+if ENV['CODEX_THREAD_ID'] || ENV['CODEX_SESSION_ID']
+  abort 'wf.rb: this is a Codex shell, and here the person posts: give them this command to run in their own terminal'
+end
+
 require 'json'
 require 'optparse'
 require_relative 'wf_browser'

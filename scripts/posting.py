@@ -28,6 +28,15 @@ class Refused(RuntimeError):
     """Nothing was sent."""
 
 
+def person_only(env=os.environ) -> None:
+    """Refuse to write from inside Codex. Claude Code asks the person before each writing command
+    (.claude/settings.json); Codex's rules match only how a command begins, so they cannot ask on `--apply`. There
+    the person runs the command, in a terminal of their own."""
+    if env.get("CODEX_THREAD_ID") or env.get("CODEX_SESSION_ID"):
+        raise Refused("this is a Codex shell, and here the person posts: give them this command to run in their own "
+                      "terminal")
+
+
 def review_code(proposal: dict, specs: dict[str, str], disclosure: str) -> str:
     shown = {"proposal": {k: v for k, v in proposal.items() if k not in OWN_KEYS},
              "specs": specs, "disclosure": disclosure}

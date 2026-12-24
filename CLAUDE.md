@@ -32,7 +32,8 @@ The account belongs to a person, who answers for each edit. So:
   draft it. One proposal is one item or one function plus whatever it needs.
 - **Post only with `scripts/wd_apply.py`** and the review code of what they
   read. Never write to a wiki with an ad hoc script or curl, and never get
-  round a refusal or a permission prompt.
+  round a refusal or a permission prompt. In Codex the scripts refuse to
+  write: the person runs the posting command in their own terminal.
 - **Read it back** (`scripts/wd_followup.py`), and check older posts at the
   start of a session. A reverted edit stops that kind of edit until the
   person has decided what to do.

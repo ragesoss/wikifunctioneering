@@ -270,6 +270,9 @@ Node types: `{"call": "Z#", "args": {...}}`, `{"ref": "arg_name"}`, `{"literal":
 The `"name"` and `"label"` fields are optional human-readable annotations.
 Add `"implementation_zid": "Z####"` to edit an existing implementation.
 
+`scripts/draft.py` writes the three kinds of spec below, and the proposal, from one
+short definition (its help has an example); by hand they look like this.
+
 **Function shell spec format:**
 ```json
 {

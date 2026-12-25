@@ -385,6 +385,13 @@ part of the review code. New implementations and testers land disconnected:
 connecting them is the person's step on the function's page. Changing an
 existing object is not an op.
 
+**Drafting functions.** The specs need not be written by hand:
+`scripts/draft.py DEFINITION.json` makes them all, and the proposal, from one
+short definition in which a composition is written as calls,
+`Z21032(1200, Z21004(<frequency ratio>))`. It checks every call against the
+cache, so refresh that first. Its help holds a whole example. It does not run
+the tests: the review page does.
+
 ### Value types, qualifiers, references
 
 A value anywhere — a claim's main value, a qualifier, a reference snak —

@@ -57,7 +57,8 @@ When the user describes a function they want to create, follow this workflow. Th
 
 **Reach for the local cache first** (`cache/`, built by
 `scripts/wikifunctions_cache.py --full` and refreshable with
-`--incremental`). It indexes all Z4/Z8/Z14/Z20 on-wiki and supports
+`--incremental` within 30 days of the last refresh, `--full` after that;
+`cache/.last_refresh` says when it was). It indexes all Z4/Z8/Z14/Z20 on-wiki and supports
 signature and reverse-dependency queries the label-search API can't:
   ```bash
   python scripts/cache_query.py functions --output Z40             # all boolean-returning functions

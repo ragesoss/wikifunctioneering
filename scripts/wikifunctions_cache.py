@@ -8,7 +8,7 @@ Layout:
 
 Usage:
     python scripts/wikifunctions_cache.py --full                    # fetch everything
-    python scripts/wikifunctions_cache.py --incremental             # refresh edits since last refresh
+    python scripts/wikifunctions_cache.py --incremental             # refresh edits since last refresh (within 30 days)
     python scripts/wikifunctions_cache.py --zids Z26184,Z33668      # targeted refresh
 
 Options:
@@ -121,6 +121,13 @@ def enumerate_changed_zids(since_iso):
         cont = data.get("continue", {}).get("rccontinue")
         if not cont:
             break
+
+
+def oldest_listed_change():
+    """When the wiki's list of recent changes begins. It keeps about 30 days."""
+    data = api_get({"action": "query", "list": "recentchanges", "rcdir": "newer", "rclimit": "1", "rcprop": "timestamp"})
+    changes = data.get("query", {}).get("recentchanges", [])
+    return changes[0]["timestamp"] if changes else None
 
 
 def fetch_batch(zids):
@@ -346,6 +353,11 @@ def main():
         since = read_last_refresh()
         if not since:
             print("No .last_refresh found — run with --full first.", file=sys.stderr)
+            sys.exit(1)
+        oldest = oldest_listed_change()
+        if oldest is None or since < oldest:  # it would miss the changes between, and still mark the cache as current
+            print(f"The cache was last refreshed {since}, and the wiki lists changes only since {oldest}. "
+                  "Run with --full.", file=sys.stderr)
             sys.exit(1)
         print(f"Enumerating pages changed since {since}...", file=sys.stderr)
         zids = list(enumerate_changed_zids(since))

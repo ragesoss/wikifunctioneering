@@ -194,14 +194,15 @@ def test_wikifunctions_objects_are_on_the_page_as_they_would_be_sent(half):
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 def test_a_new_function_is_run_through_its_composition_and_never_sent(half):
     code = """
-import { standIns, bind, expand, testCall, typed, misfits } from %s;
+import { standIns, bind, expand, testCall, typed, misfits, alike } from %s;
 const [fn, comp, test] = standIns(JSON.parse(process.argv[1]));
 const bodies = new Map([[comp.of, comp.value.Z14K2]]), call = testCall(test.value);
 const loop = new Map([[comp.of, { Z1K1: "Z7", Z7K1: comp.of, [comp.of + "K1"]: { Z1K1: "Z18", Z18K1: comp.of + "K1" } }]]);
 let why = ""; try { expand(call, loop); } catch (e) { why = e.message; }
 const sig = new Map([["Z21033", { label: "divide", args: [{ key: "Z21033K1", label: "x" }, { key: "Z21033K9", label: "y" }] }]]);
 console.log(JSON.stringify({ same: fn.zid === comp.of && comp.of === test.of, zid: fn.zid, key: fn.value.Z8K1[1].Z17K2,
-  sent: expand(call, bodies), typed: typed(test.value.Z20K2[fn.zid + "K1"]), why, wrong: misfits(comp.value.Z14K2, sig) }));
+  sent: expand(call, bodies), typed: typed(test.value.Z20K2[fn.zid + "K1"]), why, wrong: misfits(comp.value.Z14K2, sig),
+  alike: [alike({ a: 1, b: ["Z41"] }, { b: [{ Z1K1: "Z40", Z40K1: "Z41" }], a: 1 }), alike({ a: "Z1K1" }, { a: "Z1K2" })] }));
 """ % json.dumps(str(Path(review.__file__).with_name("review_run.js")))
     r = subprocess.run(["node", "--input-type=module", "-e", code, "--", json.dumps(half)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
@@ -211,6 +212,7 @@ console.log(JSON.stringify({ same: fn.zid === comp.of && comp.of === test.of, zi
     assert out["sent"] == {"Z1K1": "Z7", "Z7K1": "Z31090", "Z31090K2": num("1.5"), "Z31090K3": num("0"),
                            "Z31090K1": {"Z1K1": "Z7", "Z7K1": "Z21033", "Z21033K1": num("3"), "Z21033K2": num("2")}}
     assert "calls itself" in out["why"]
+    assert out["alike"] == [True, False]
     assert out["wrong"] == ["divide has no input Z21033K2", "divide is not given its input \u201cy\u201d"]
 
 
@@ -223,3 +225,25 @@ def test_the_block_view_loads_only_its_own_files(tmp_path, monkeypatch):
     assert review.script("/review_blocks.js")[0].name == "review_blocks.js"
     for path in ("/zblocks/js/../secret.js", "/zblocks/secret.js", "/zblocks/js/none.js", "/review.py", "/p/i18n/en.json"):
         assert review.script(path) is None
+
+
+@pytest.mark.skipif(not shutil.which("ruby"), reason="needs ruby")
+def test_a_decimal_is_written_as_the_wiki_writes_it():
+    import zobject_specs
+    spec = lambda *values: {"function_zid": "{F}", "label": "x", "composition": {
+        "list": [{"literal": v, "type": "Z20838"} for v in values], "type": "Z20838"}}
+    # exponent and fraction of 2, 12, the square root of 2 and 1/2 as Z25232 and its testers hold them on the wiki
+    held = {"2": ("Z16660", "1", "0"), "12": ("Z16660", "3", "2251799813685248"),
+            "1.4142135623730951": ("Z16661", "0", "1865452045155277"), "0.5": ("Z16662", "1", "0")}
+    out = zobject_specs.emit(spec(*held, "-1200", "0"), {"task": "function", "label": "f", "inputs": [], "output_type": "Z20838"})
+    got = out["Z2K2"]["Z14K2"][1:]
+    for (sign, size, fraction), n in zip(held.values(), got):
+        assert n["Z20838K2"] == {"Z1K1": "Z16683", "Z16683K1": {"Z1K1": "Z16659", "Z16659K1": sign},
+                                 "Z16683K2": {"Z1K1": "Z13518", "Z13518K1": size}}
+        assert n["Z20838K1"]["Z16659K1"] == "Z16660" and n["Z20838K3"]["Z13518K1"] == fraction
+        assert n["Z20838K4"] == {"Z1K1": "Z20825", "Z20825K1": "Z20837"}
+    assert got[4]["Z20838K1"]["Z16659K1"] == "Z16662" and got[5]["Z20838K4"]["Z20825K1"] == "Z20829"
+    import composition_run
+    assert got == [composition_run.build_call({"literal": v, "type": "Z20838"}, {}) for v in (*held, "-1200", "0")]
+    with pytest.raises(ValueError, match="finite number"):
+        zobject_specs.emit(spec("abc"), {"task": "function", "label": "f", "inputs": [], "output_type": "Z20838"})

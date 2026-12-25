@@ -27,6 +27,7 @@ import sys
 import urllib.parse
 import urllib.request
 
+from composition_run import encode_float
 from config import WF_API, USER_AGENT
 
 
@@ -193,6 +194,8 @@ def build_call(node, inputs, scope=None):
         value = node['literal']
         if lit_type == 'Z16683':
             return encode_input(int(value))
+        if lit_type == 'Z20838':
+            return encode_float(value)
         return {'Z1K1': lit_type, f"{lit_type}K1": value}
     raise ValueError(f"Unknown node type: {node}")
 

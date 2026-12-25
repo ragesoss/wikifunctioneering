@@ -124,6 +124,8 @@ picks the sign, and types `abs(n)`.
 Z20838 is stored IEEE-754-style (sign + unbiased exponent + 52-bit
 mantissa + special-value). The UI exposes all those fields. Filling
 them by hand requires actual float-bit decomposition — worth avoiding.
+Specs posted through the API do not need this: `{"literal": "440.0", "type":
+"Z20838"}` is worked out by the emitter. What follows is for browser mode.
 
 **Workaround for tests:** wrap a Z6 string with `Z20915` (`string to
 float64`) inside your spec:

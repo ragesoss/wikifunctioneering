@@ -32,6 +32,8 @@ end (see build_lambda). Replace lambdas with real helpers before publishing.
 
 import argparse
 import json
+import math
+import struct
 import sys
 import urllib.parse
 import urllib.request
@@ -50,6 +52,23 @@ def api_call(zobject):
     with urllib.request.urlopen(req, timeout=120) as resp:
         result = json.loads(resp.read().decode())
     return json.loads(result['wikilambda_function_call']['data'])
+
+
+def encode_float(value):
+    """A number as a Float64, from its 64 bits: the same object `wf_zobject_emitter.rb` writes."""
+    n = float(value)
+    if not math.isfinite(n):
+        raise ValueError(f"not a finite number: {value!r}")
+    bits = struct.unpack('>Q', struct.pack('>d', n))[0]
+    negative = bool(bits >> 63)
+    kind = 'Z20837' if n else 'Z20831' if negative else 'Z20829'
+    return {
+        'Z1K1': 'Z20838',
+        'Z20838K1': {'Z1K1': 'Z16659', 'Z16659K1': 'Z16662' if negative else 'Z16660'},
+        'Z20838K2': encode_input(((bits >> 52) & 0x7FF) - 1023),
+        'Z20838K3': {'Z1K1': 'Z13518', 'Z13518K1': str(bits & ((1 << 52) - 1))},
+        'Z20838K4': {'Z1K1': 'Z20825', 'Z20825K1': kind},
+    }
 
 
 def encode_input(value):
@@ -144,6 +163,8 @@ def build_call(node, inputs, scope=None):
         # Integer literals need the full sign + natural number structure
         if lit_type == 'Z16683':
             return encode_input(int(value))
+        if lit_type == 'Z20838':
+            return encode_float(value)
         return {'Z1K1': lit_type, f"{lit_type}K1": value}
     raise ValueError(f"Unknown node type: {node}")
 

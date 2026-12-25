@@ -212,8 +212,12 @@ the citation.
      block, run the testers, select a block to see inside its function. The
      names on the blocks come from the wiki, so a wrong ID shows as what it
      is. A new function is run by putting the inputs into its composition, so
-     only saved functions are ever called; its own type checks are not
-     exercised until it is posted. It needs a clone of
+     only saved functions are ever called (Wikifunctions refuses an unsaved
+     one, 403, to a visitor who is not signed in); its own type checks are not
+     exercised until it is posted. Such a visitor gets about six new calls a
+     minute; past that the page says so, waits and carries on. The blocks are
+     read back and compared with what would be sent, and are not shown if they
+     differ. It needs a clone of
      [zblocks](https://github.com/ragesoss/zblocks) in `zblocks/`, or
      `WF_ZBLOCKS`; without one the page shows the same objects as text.
 4. **Post**, once the person has said yes to that proposal:

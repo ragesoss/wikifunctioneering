@@ -115,13 +115,7 @@ module WfZObjectEmitter
     when 'Z16683'
       emit_integer_literal(value)
     when 'Z20838'
-      # Float64 has an IEEE-754 substructure that's brittle to emit by
-      # hand. Wrap a Z6 string with Z20915 (string to float64) in the
-      # spec instead — same convention as CLAUDE.md's tester examples.
-      raise 'emit_literal: Z20838 (float64) should be produced by a ' \
-            'Z20915 "string to float64" call, not a raw literal. ' \
-            'Change the spec node to {"call": "Z20915", "args": {' \
-            '"Z20915K1": {"literal": "' + value.to_s + '", "type": "Z6"}}}.'
+      emit_float_literal(value)
     else
       raise "emit_literal: unsupported literal type #{type.inspect}"
     end
@@ -156,6 +150,29 @@ module WfZObjectEmitter
       entries << { 'Z1K1' => 'Z11', 'Z11K1' => 'Z1002', 'Z11K2' => label }
     end
     z12
+  end
+
+  # A number as a Float64: its sign, exponent and fraction, taken from the
+  # 64 bits themselves. The wiki shows it as the number.
+  def emit_float_literal(value)
+    n = Float(value.to_s, exception: false)
+    raise "emit_float_literal: #{value.inspect} is not a finite number" unless n&.finite?
+
+    bits = [n].pack('G').unpack1('Q>')
+    exponent = ((bits >> 52) & 0x7FF) - 1023
+    negative = bits >> 63 == 1
+    kind = if n.zero?
+             negative ? 'Z20831' : 'Z20829'
+           else
+             'Z20837'
+           end
+    {
+      'Z1K1' => 'Z20838',
+      'Z20838K1' => { 'Z1K1' => 'Z16659', 'Z16659K1' => negative ? SIGN_NEG : SIGN_POS },
+      'Z20838K2' => emit_integer_literal(exponent),
+      'Z20838K3' => { 'Z1K1' => 'Z13518', 'Z13518K1' => (bits & ((1 << 52) - 1)).to_s },
+      'Z20838K4' => { 'Z1K1' => 'Z20825', 'Z20825K1' => kind }
+    }
   end
 
   def emit_integer_literal(value)

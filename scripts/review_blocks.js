@@ -5,13 +5,14 @@ import { registerAllBlocks, registerFunctionBlock } from "/zblocks/js/blocks.js"
 import { fetchFunctionSignatures, parseZ8ToSignature } from "/zblocks/js/catalog.js";
 import { FUNCTIONS } from "/zblocks/js/functions.js";
 import { initI18n } from "/zblocks/js/i18n.js";
+import { emitBlock } from "/zblocks/js/emitter.js";
 import { collectFunctionZids, exprToBlockSpec } from "/zblocks/js/importer.js";
 import { decodeFloat64, decodeInteger } from "/zblocks/js/numeric.js";
 import { initPeek, openPeek } from "/zblocks/js/peek.js";
 import { callApi, encodeInput, interpretResult, placeholderForType } from "/zblocks/js/runner.js";
 import { ARG_REF_META, setShell } from "/zblocks/js/shell.js";
 import { typeLabel } from "/zblocks/js/type_labels.js";
-import { bind, expand, isCall, misfits, scalar, standIns, target, testCall, typed } from "/review_run.js";
+import { alike, bind, expand, isCall, misfits, scalar, standIns, target, testCall, typed } from "/review_run.js";
 
 const host = document.getElementById("blocks");
 const objects = standIns(JSON.parse(document.getElementById("zobjects").textContent));
@@ -39,28 +40,39 @@ function show(v) {
   return typeof t === "string" ? typeLabel(t, { withZid: true }) : "a value";
 }
 
+// What a person would type for it: a number for a Float64, which `typed` leaves to zblocks.
+const plain = (e) => (e?.Z1K1 === "Z20838" ? String(decodeFloat64(e)) : typed(e));
+
 // ── Calls: one answer kept for each, two asked for at a time ───────
+// Wikifunctions answers about six new calls a minute from a visitor who is not signed in (measured 2026-12-24).
+// Past that it says 429, and every call here waits together until it answers again.
 const answers = new Map(), waiting = [];
-let busy = 0;
+const slow = el("p", { class: "slow", role: "status" });
+let busy = 0, calm = 0;
 function next() {
   if (busy >= 2 || !waiting.length) return;
   const { call, done } = waiting.shift();
   busy += 1;
-  patiently(call).then(interpretRaw, (e) => ({ ok: false, why: e.message })).then((r) => { busy -= 1; done(r); next(); });
+  patiently(call).then((r) => { busy -= 1; done(r); next(); });
 }
-// Wikifunctions turns away a visitor who asks too often: wait and ask again, a little longer each time.
-async function patiently(call, wait = 2000) {
-  try { return await callApi(call); } catch (e) {
-    if (!/^HTTP (429|503)/.test(e.message)) throw e;
-    if (wait > 20000) throw new Error("Wikifunctions is busy. Run it again in a minute");
-    await new Promise((r) => setTimeout(r, wait));
-    return patiently(call, wait * 2);
+async function askOnce(call) {
+  try {
+    const z22 = await callApi(call);
+    if (z22?.Z22K1 !== "Z24") return { ok: true, value: z22.Z22K1, text: show(z22.Z22K1) };
+    const e = await interpretResult(z22);
+    return { ok: false, why: [e.errorTitle ?? e.errorType, e.errorMessage].filter(Boolean).join(": ").replace(/\s+/g, " ").slice(0, 400) };
+  } catch (e) { return { ok: false, why: e.message }; }
+}
+async function patiently(call) {
+  for (let tries = 0; tries < 10; tries += 1) {
+    if (calm > Date.now()) await new Promise((r) => setTimeout(r, calm - Date.now()));
+    const r = await askOnce(call);
+    if (r.ok || !/^HTTP (429|503)|status (429|503)/.test(r.why)) { slow.textContent = ""; return r; }
+    calm = Date.now() + 8000;
+    slow.textContent = "Waiting for Wikifunctions, which takes about six new calls a minute. This will carry on by itself.";
   }
-}
-async function interpretRaw(z22) {
-  if (z22?.Z22K1 !== "Z24") return { ok: true, value: z22.Z22K1, text: show(z22.Z22K1) };
-  const e = await interpretResult(z22);
-  return { ok: false, why: [e.errorTitle ?? e.errorType, e.errorMessage].filter(Boolean).join(": ").replace(/\s+/g, " ").slice(0, 400) };
+  slow.textContent = "";
+  return { ok: false, why: "Wikifunctions is busy. Run it again in a minute" };
 }
 function run(expr) {
   let call;
@@ -115,12 +127,15 @@ function spec(expr, at) {
 }
 
 class Drawing {
-  constructor(expr, { frame = null, label }) {
+  // `shell`: the function the blocks belong to. zblocks holds one at a time, so it is set again for each drawing.
+  constructor(expr, { frame = null, label, shell = null }) {
     this.at = new Map();
+    if (shell) setShell(shell);
     const root = spec(expr, this.at);
     this.canvas = el("div", { class: "canvas" });
     this.node = el("div", { class: "drawing", role: "img", "aria-label": label, tabindex: "0" }, this.canvas);
     this.load = () => {
+      if (shell) setShell(shell);
       this.ws = Blockly.inject(this.canvas, { readOnly: true, renderer: "zelos", sounds: false, theme,
         move: { scrollbars: false, drag: false, wheel: false }, zoom: { startScale: 0.8, controls: false, wheel: false } });
       Blockly.serialization.workspaces.load({ blocks: { blocks: [frame
@@ -136,6 +151,10 @@ class Drawing {
         for (const [k, v] of Object.entries(frame)) def.setFieldValue(v, k);
         def.inputList.find((i) => i.fieldRow.includes(def.getField("SOURCE"))).fieldRow[0].setValue("implementation");
       }
+      // Read back from the blocks, it has to be what would be sent. Kinds of block zblocks cannot write are not compared.
+      let back = expr;
+      try { back = emitBlock(this.ws.getBlockById("b0")); } catch { /* drawn by the page's own blocks */ }
+      if (!alike(back, expr)) throw new Error(`${label} would not match what is sent`);
       // Blockly hears no clicks on blocks that cannot be moved.
       this.canvas.addEventListener("click", (e) => {
         const drawn = e.target.closest("[data-id]"), zid = drawn && this.ws.getBlockById(drawn.dataset.id)?.type.slice(3);
@@ -177,10 +196,10 @@ function functionCard(fn, comp, tests) {
   const sig = signatures.get(fn.zid ?? comp.of), args = sig.args;
   const result = el("output", { class: "result", "aria-live": "polite" });
   const sample = tests.find((t) => target(t.value.Z20K2) === sig.zid)?.value.Z20K2 ?? {};
-  const inputs = args.map((a) => el("input", { type: "text", spellcheck: "false", autocomplete: "off", value: typed(sample[a.key]),
+  const inputs = args.map((a) => el("input", { type: "text", spellcheck: "false", autocomplete: "off", value: plain(sample[a.key]),
     placeholder: placeholderForType(a.type), oninput: () => fresh() }));
-  setShell({ zid: sig.zid, outputType: sig.output, args: args.map(({ label, type }) => ({ label, type })), label: sig.label });
-  const drawing = comp && new Drawing(comp.value.Z14K2, { label: `The composition of ${sig.label}, as blocks`,
+  const shell = { zid: sig.zid, outputType: sig.output, args: args.map(({ label, type }) => ({ label, type })), label: sig.label };
+  const drawing = comp && new Drawing(comp.value.Z14K2, { shell, label: `The composition of ${sig.label}, as blocks`,
     frame: { ZID: isNew.has(sig.zid) ? "new" : sig.zid, SOURCE: comp.label } });
   const refs = drawing ? [...drawing.at].filter(([, e]) => e?.Z1K1 === "Z18").map(([id, e]) => [id, args.findIndex((a) => a.key === scalar(e.Z18K1))]) : [];
   const calls = drawing ? [...drawing.at].filter(([, e]) => isCall(e)) : [];
@@ -232,7 +251,7 @@ function usedList(expr) {
     ". Select a name or a block to see inside it.");
 }
 
-function testsCard(tests) {
+function testsCard(tests, of) {
   const total = el("p", { "aria-live": "polite" }, el("b", { class: "tag" }, tests.length > 1 ? `${tests.length} new tests` : "New test"));
   const rows = tests.map((t) => {
     const expr = testCall(t.value), state = el("b", { class: "state" }, "Not run"), note = el("p", { class: "note bad" });
@@ -241,12 +260,12 @@ function testsCard(tests) {
     async function go() {
       state.className = "state"; state.textContent = "Running…"; note.textContent = "";
       for (const id of [root, inner]) drawing.mark(id, null);
-      const [passed, got] = await Promise.all([run(expr), run(t.value.Z20K2)]);
-      const ok = passed.ok && show(passed.value) === "true";
+      const passed = await run(expr), ok = passed.ok && show(passed.value) === "true";
+      const got = ok ? null : await run(t.value.Z20K2);  // what it gave instead
       state.className = `state ${ok ? "pass" : "fail"}`; state.textContent = ok ? "Passes" : passed.ok ? "Fails" : "Error";
-      drawing.mark(root, passed.ok ? passed.text : "error"); drawing.mark(inner, got.ok ? got.text : "error");
+      drawing.mark(root, passed.ok ? passed.text : "error"); drawing.mark(inner, got && (got.ok ? got.text : "error"));
       drawing.fit();
-      note.textContent = [...new Set([passed, got].filter((r) => !r.ok).map((r) => r.why))].join(" ");
+      note.textContent = [...new Set([passed, got].filter((r) => r && !r.ok).map((r) => r.why))].join(" ");
       return ok;
     }
     return { go, ready: () => drawing.load(), node: el("section", { class: "test" }, el("div", { class: "head" }, el("h3", {}, t.label), state), note, drawing.node) };
@@ -257,7 +276,7 @@ function testsCard(tests) {
     total.replaceChildren(el("b", { class: passed === rows.length ? "tag quiet" : "bad" }, `${passed} of ${rows.length} pass`));
     button.disabled = false;
   } }, rows.length > 1 ? "Run all tests" : "Run the test");
-  return { card: el("article", { class: "card" }, el("header", { class: "head" }, el("div", {}, el("h2", {}, "Tests"), total), button),
+  return { card: el("article", { class: "card" }, el("header", { class: "head" }, el("div", {}, el("h2", {}, `Tests of ${of}`), total), button),
     ...rows.map((r) => r.node)), ready: () => rows.forEach((r) => r.ready()) };
 }
 
@@ -281,18 +300,23 @@ async function start() {
     registerFunctionBlock(sig);
   }
 
+  const checked = (zid) => {  // a function's tests, straight after it
+    const own = objects.filter((o) => o.kind === "tester" && o.of === zid);
+    if (own.length) cards.push(testsCard(own, nameOf(zid)));
+  };
   const functions = objects.filter((o) => o.kind === "function"), comps = objects.filter((o) => o.kind === "composition");
   const tests = objects.filter((o) => o.kind === "tester"), cards = [];
   for (const fn of functions) {
     const own = comps.filter((c) => c.of === fn.zid);
     for (const c of own.length ? own : [null]) cards.push(functionCard(fn, c, tests.filter((t) => t.of === fn.zid)));
+    checked(fn.zid);
   }
   for (const c of comps.filter((c) => !functions.some((f) => f.zid === c.of))) cards.push(functionCard({}, c, tests.filter((t) => t.of === c.of)));
-  if (tests.length) cards.push(testsCard(tests));
+  for (const zid of new Set(tests.map((t) => t.of).filter((z) => !functions.some((f) => f.zid === z)))) checked(zid);
   const wrong = [...wanted].filter((z) => !signatures.has(z)).map((z) => `${z} is not a function on Wikifunctions`)
     .concat(...comps.map((c) => misfits(c.value.Z14K2, signatures)), ...tests.map((t) => misfits(testCall(t.value), signatures)));
   if (wrong.length) host.append(el("section", { class: "problem" }, el("h2", {}, "Check these"), el("ul", {}, ...[...new Set(wrong)].map((w) => el("li", {}, w)))));
-  host.append(...cards.map((c) => c.card));
+  host.append(slow, ...cards.map((c) => c.card));
   host.hidden = false;
   cards.forEach((c) => c.ready());
   for (const d of document.querySelectorAll("details.exact")) d.open = false;

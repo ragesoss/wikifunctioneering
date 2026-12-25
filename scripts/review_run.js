@@ -60,6 +60,13 @@ export function typed(e) {
   return ["Z6", "Z6091", "Z6092", "Z13518", "Z40"].includes(e.Z1K1) ? String(scalar(e[`${e.Z1K1}K1`]) ?? "") : "";
 }
 
+// Whether two objects say the same, however their keys are ordered and their true and false are written.
+export function alike(a, b) {
+  const flat = (e) => (Array.isArray(e) ? e.map(flat) : !e || typeof e !== "object" ? e
+    : e.Z1K1 === "Z40" ? scalar(e.Z40K1) : Object.keys(e).sort().map((k) => [k, flat(e[k])]));
+  return JSON.stringify(flat(a)) === JSON.stringify(flat(b));
+}
+
 // What each function is given that it does not take, or lacks. The first argument of a test's check is the result.
 export function misfits(expr, signatures, out = []) {
   if (isCall(expr) && signatures.get(target(expr))) {

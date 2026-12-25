@@ -283,9 +283,9 @@ Add `"implementation_zid": "Z####"` to edit an existing implementation.
 
 **Tester spec format** — `function_zid` creates a new tester, `tester_zid` edits one.
 `test_call` fills Z20K2, `validator` fills Z20K3; either can be omitted to leave it
-unchanged on edit. For Z20838 expected-value / tolerance fields, wrap a Z6 string
-with **Z20915 "string to float64"** rather than filling the IEEE-754 substructure
-by hand:
+unchanged on edit. Write a Float64 as the number, `{"literal": "440.0", "type":
+"Z20838"}`: the emitter works out its IEEE-754 parts, and the wiki shows the number.
+(Browser mode cannot: there, wrap a Z6 string with Z20915 "string to float64".)
 ```json
 {
   "task": "tester",
@@ -302,10 +302,8 @@ by hand:
   "validator": {
     "call": "Z31090",
     "args": {
-      "Z31090K2": {"call": "Z20915",
-                   "args": {"Z20915K1": {"literal": "440.0", "type": "Z6"}}},
-      "Z31090K3": {"call": "Z20915",
-                   "args": {"Z20915K1": {"literal": "0.001", "type": "Z6"}}}
+      "Z31090K2": {"literal": "440.0", "type": "Z20838"},
+      "Z31090K3": {"literal": "0.001", "type": "Z20838"}
     }
   }
 }

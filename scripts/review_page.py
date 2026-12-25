@@ -25,6 +25,9 @@ import zobject_specs
 WIKIDATA = "https://www.wikidata.org/wiki/"
 MONTHS = ("January February March April May June July August September October November December").split()
 HERE = Path(__file__).parent
+# Pinned, and refused by the browser if the file is ever not this one. zblocks loads the same release.
+BLOCKLY = "https://unpkg.com/blockly@11.2.2"
+BLOCKLY_HASH = "sha384-yfXdnKEtrB0xdlNxau6Dh+gzKXBCCWJCxSVS3usYOHgu9BXHMOotNuWSUu4A/QPO"
 
 
 # ------------------------- What is shown ----------------------------
@@ -421,7 +424,8 @@ def lede(cards: list[Card], zobjects: list[dict], ents: dict, posted: bool) -> s
     said += [f"a {part} on {name_of(ents, r.statement['mainsnak']['property'])}" for c in cards for r in c.rows
              if r.op and not r.new for part in (["reference"] if any(id(b) in r.added for b in r.statement.get("references") or [])
                                                 else ["qualifier"])]
-    said += [f"a new {zobject_specs.kind(z)}" for z in zobjects]
+    kinds = [zobject_specs.kind(z) for z in zobjects]
+    said += [f"{n} new {k}s" if (n := kinds.count(k)) > 1 else f"a new {k}" for k in dict.fromkeys(kinds)]
     return f"{'Added' if posted else 'Adds'} {and_list(said)}" if said else "Nothing to post: notes only"
 
 
@@ -437,6 +441,33 @@ def summary(proposal: dict, op: dict, specs: dict[str, str]) -> str:
                 "add_qualifier": A.summary_add_qualifier, "add_reference": A.summary_add_reference,
                 "add_alias": A.summary_add_alias}[kind](proposal, op)
     return A._PLACEHOLDER_RE.sub("(the new ID)", text)
+
+
+def objects_of(proposal: dict, specs: dict[str, str]) -> list[dict]:
+    """The Wikifunctions objects just as they would be sent, a new function's ID still its placeholder."""
+    functions, out = A.function_specs(proposal, specs), []
+    env = {op["placeholder_id"]: f"{{{op['placeholder_id']}}}" for op in proposal["ops"] if op.get("placeholder_id")}
+    for op in proposal.get("ops") or []:
+        if op["op"] == "create_zobject":
+            spec = json.loads(specs[op["spec"]])
+            out.append({"id": op.get("placeholder_id"), "kind": zobject_specs.kind(spec), "label": spec.get("label", "?"),
+                        "object": A.build_zobject(op, specs, env, functions), "text": zobject_specs.describe(spec)})
+    return out
+
+
+def objects_html(objects: list[dict], nonce: str, blocks: bool) -> str:
+    """Blocks to read and run, drawn by review_blocks.js, over each object as text, which is all there is without it."""
+    exact = "".join(f'<details class="exact" open><summary>{escape(o["label"])} <small>new {o["kind"]}, as text</small></summary>'
+                    f'<pre>{escape(chr(10).join(o["text"]))}</pre><details><summary>Exactly what is sent</summary>'
+                    f'<pre>{escape(json.dumps(o["object"], ensure_ascii=False, indent=1))}</pre></details></details>' for o in objects)
+    exact = f'<article class="card"><header><h2>As text</h2></header>{exact}</article>'
+    if not blocks:
+        return ('<p class="note">To see this as blocks and run it, clone <a href="https://github.com/ragesoss/zblocks">zblocks</a> '
+                f"into this folder, or set WF_ZBLOCKS to where it is.</p>{exact}")
+    data = json.dumps([{k: o[k] for k in ("id", "kind", "label", "object")} for o in objects], ensure_ascii=False).replace("<", "\\u003c")
+    return (f'<div id="blocks" hidden></div>{exact}<script type="application/json" id="zobjects" nonce="{nonce}">{data}</script>'
+            f'<script src="{BLOCKLY}/blockly.min.js" integrity="{BLOCKLY_HASH}" crossorigin="anonymous" nonce="{nonce}"></script>'
+            f'<script type="module" src="/review_blocks.js" nonce="{nonce}"></script>')
 
 
 def code_of(proposal: dict) -> str:
@@ -460,7 +491,7 @@ def rail(rows: list[dict], here: str) -> str:
     return "".join(out) or "<p>No proposals yet.</p>"
 
 
-def page(proposal: dict, live: Callable[[list[str]], dict], rows: list[dict], nonce: str) -> str:
+def page(proposal: dict, live: Callable[[list[str]], dict], rows: list[dict], nonce: str, blocks: bool = False) -> str:
     slug, state = proposal.get("slug", "?"), workspace.state(proposal)
     ops, problems, cards, ents, specs = proposal.get("ops") or [], [], [], {}, {}
     try:
@@ -487,9 +518,10 @@ def page(proposal: dict, live: Callable[[list[str]], dict], rows: list[dict], no
     asks = "".join(f"<li>{prose(q)}</li>" for q in proposal.get("open_questions") or [])
     later = "".join(f"<li>{prose(q if isinstance(q, str) else json.dumps(q, ensure_ascii=False))}</li>"
                     for q in proposal.get("related_followups") or [])
-    zhtml = "".join(f'<article class="card"><header><h2>{escape(z.get("label", "?"))}</h2><p><b class="tag">New '
-                    f"{zobject_specs.kind(z)}</b> on Wikifunctions</p></header><pre>{escape(chr(10).join(zobject_specs.describe(z)))}"
-                    f"</pre></article>" for z in zobjects)
+    try:
+        zhtml = objects_html(objects_of(proposal, specs), nonce, blocks) if zobjects else ""
+    except (ValueError, KeyError) as x:
+        zhtml = f'<p class="note bad">The Wikifunctions objects could not be built: {escape(str(x))}</p>'
     history = "".join(f"<li>{escape(summary(proposal, op, specs))}</li>" for op in ops
                       if op["op"] in A.OPS and (op["op"] != "create_zobject" or op["spec"] in specs))
     if problems:
@@ -507,7 +539,7 @@ def page(proposal: dict, live: Callable[[list[str]], dict], rows: list[dict], no
 <main><div class="top"><h1>{escape(title)}</h1><p>{escape(lede(cards, zobjects, ents, state == "posted"))}</p></div>
 <p id="stale" role="status" hidden>This proposal has changed since you opened it. <a href="">Reload</a></p>
 {f'<section class="problem"><h2>Not ready to post</h2><ul>{"".join(f"<li>{escape(p)}</li>" for p in problems)}</ul></section>' if problems else ""}
-<div class="cols"><div class="what">{"".join(card_html(c, ents, seen, state == "posted") for c in cards)}{zhtml}</div>
+<div class="cols{' wide' if zobjects else ''}"><div class="what">{"".join(card_html(c, ents, seen, state == "posted") for c in cards)}{zhtml}</div>
 <aside>{f"<section class=asks><h2>Open questions</h2><ul>{asks}</ul></section>" if asks else ""}
 <section><h2>Why, and the evidence</h2><p>{prose(str(proposal.get("rationale") or "None given."))}</p></section>
 {f"<section><h2>For later, not in this post</h2><ul>{later}</ul></section>" if later else ""}

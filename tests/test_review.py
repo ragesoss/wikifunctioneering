@@ -1,8 +1,11 @@
 """The review page: everything a post would send is on it, and it can do nothing but show."""
 import http.client
 import json
+import shutil
+import subprocess
 import threading
 from html import escape
+from pathlib import Path
 
 import pytest
 
@@ -153,3 +156,70 @@ def test_the_server_only_shows_and_only_here(ws):
     finally:
         server.shutdown()
         server.server_close()
+
+
+NUM = lambda s: {"call": "Z20915", "args": {"Z20915K1": {"literal": s, "type": "Z6"}}}
+SPECS = {
+    "half.func.json": {"task": "function", "label": "half </script><b>", "description": "Half of it.",
+                       "inputs": [{"label": "whole", "type": "Z20838"}], "output_type": "Z20838"},
+    "half.comp.json": {"function_zid": "{NEW_FN}", "label": "whole / 2", "expect_args": ["whole"], "composition": {
+        "call": "Z21033", "args": {"Z21033K1": {"ref": "whole"}, "Z21033K2": NUM("2")}}},
+    "half.tester.json": {"task": "tester", "function_zid": "{NEW_FN}", "label": "half of 3",
+                         "test_call": {"call": "{NEW_FN}", "args": {"{NEW_FN}K1": NUM("3")}},
+                         "validator": {"call": "Z31090", "args": {"Z31090K2": NUM("1.5"), "Z31090K3": NUM("0")}}}}
+HALF = {"slug": "half", "rationale": "r", "ops": [
+    {"op": "create_zobject", "placeholder_id": p, "spec": f"zobjects/{name}", "summary": f"New: {name}"}
+    for p, name in zip(("NEW_FN", "NEW_COMP", "NEW_T"), SPECS)]}
+
+
+@pytest.fixture
+def half(ws):
+    (ws / "zobjects").mkdir(exist_ok=True)
+    for name, spec in SPECS.items():
+        (ws / "zobjects" / name).write_text(json.dumps(spec))
+    return review_page.objects_of(HALF, wd_apply.load_specs(HALF))
+
+
+def test_wikifunctions_objects_are_on_the_page_as_they_would_be_sent(half):
+    for blocks in (True, False):
+        html = review_page.page(HALF, live, [], "n", blocks)
+        assert "</script><b>" not in html and "a new function, a new composition and a new tester" in html
+        for o in half:
+            assert escape(json.dumps(o["object"], ensure_ascii=False, indent=1)) in html
+        assert ('id="zobjects"' in html) == blocks == (review_page.BLOCKLY_HASH in html)
+    data = review_page.page(HALF, live, [], "n", True).split('id="zobjects" nonce="n">')[1].split("</script>")[0]
+    assert [o["object"] for o in json.loads(data)] == [o["object"] for o in half]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_a_new_function_is_run_through_its_composition_and_never_sent(half):
+    code = """
+import { standIns, bind, expand, testCall, typed, misfits } from %s;
+const [fn, comp, test] = standIns(JSON.parse(process.argv[1]));
+const bodies = new Map([[comp.of, comp.value.Z14K2]]), call = testCall(test.value);
+const loop = new Map([[comp.of, { Z1K1: "Z7", Z7K1: comp.of, [comp.of + "K1"]: { Z1K1: "Z18", Z18K1: comp.of + "K1" } }]]);
+let why = ""; try { expand(call, loop); } catch (e) { why = e.message; }
+const sig = new Map([["Z21033", { label: "divide", args: [{ key: "Z21033K1", label: "x" }, { key: "Z21033K9", label: "y" }] }]]);
+console.log(JSON.stringify({ same: fn.zid === comp.of && comp.of === test.of, zid: fn.zid, key: fn.value.Z8K1[1].Z17K2,
+  sent: expand(call, bodies), typed: typed(test.value.Z20K2[fn.zid + "K1"]), why, wrong: misfits(comp.value.Z14K2, sig) }));
+""" % json.dumps(str(Path(review.__file__).with_name("review_run.js")))
+    r = subprocess.run(["node", "--input-type=module", "-e", code, "--", json.dumps(half)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    num = lambda s: {"Z1K1": "Z7", "Z7K1": "Z20915", "Z20915K1": {"Z1K1": "Z6", "Z6K1": s}}
+    assert out["same"] and out["key"] == out["zid"] + "K1" and out["typed"] == "3"
+    assert out["sent"] == {"Z1K1": "Z7", "Z7K1": "Z31090", "Z31090K2": num("1.5"), "Z31090K3": num("0"),
+                           "Z31090K1": {"Z1K1": "Z7", "Z7K1": "Z21033", "Z21033K1": num("3"), "Z21033K2": num("2")}}
+    assert "calls itself" in out["why"]
+    assert out["wrong"] == ["divide has no input Z21033K2", "divide is not given its input \u201cy\u201d"]
+
+
+def test_the_block_view_loads_only_its_own_files(tmp_path, monkeypatch):
+    (tmp_path / "js").mkdir()
+    (tmp_path / "js" / "blocks.js").write_text("//")
+    (tmp_path / "secret.js").write_text("//")
+    monkeypatch.setenv("WF_ZBLOCKS", str(tmp_path))
+    assert review.script("/zblocks/js/blocks.js")[0] == tmp_path / "js" / "blocks.js"
+    assert review.script("/review_blocks.js")[0].name == "review_blocks.js"
+    for path in ("/zblocks/js/../secret.js", "/zblocks/secret.js", "/zblocks/js/none.js", "/review.py", "/p/i18n/en.json"):
+        assert review.script(path) is None

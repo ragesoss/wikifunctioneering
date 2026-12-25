@@ -207,6 +207,15 @@ the citation.
      summaries, and the same review code. It cannot post. Its "Copy approval"
      gives the person the words to paste into the chat, code included. Run it
      with the same `CLAUDE_MODEL` as `wd_apply.py`, or the codes will differ.
+   - **A Wikifunctions proposal on that page** is drawn as zblocks blocks and
+     runs before anything is saved: type inputs and see the value at every
+     block, run the testers, select a block to see inside its function. The
+     names on the blocks come from the wiki, so a wrong ID shows as what it
+     is. A new function is run by putting the inputs into its composition, so
+     only saved functions are ever called; its own type checks are not
+     exercised until it is posted. It needs a clone of
+     [zblocks](https://github.com/ragesoss/zblocks) in `zblocks/`, or
+     `WF_ZBLOCKS`; without one the page shows the same objects as text.
 4. **Post**, once the person has said yes to that proposal:
    `python3 scripts/wd_apply.py --slug <slug> --apply --reviewed <code>`
    - Refused if the proposal, a spec it names or the disclosure line has

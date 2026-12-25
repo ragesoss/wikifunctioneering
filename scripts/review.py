@@ -6,7 +6,9 @@
 
 It shows each proposal set against the live Wikidata item: what would be added,
 what is there already, the evidence, the open questions, the public edit
-summaries, and the review code. It only reads. Nothing can be posted from it:
+summaries, and the review code. A Wikifunctions proposal is drawn as blocks and
+can be run on inputs of your own, tests and all, with nothing saved; that needs
+zblocks (github.com/ragesoss/zblocks) in `zblocks/`, or WF_ZBLOCKS. It only reads. Nothing can be posted from it:
 the person says yes in the chat, and `wd_apply.py --apply` posts as before.
 
 Set CLAUDE_MODEL (or AI_MODEL) as for `wd_apply.py`: the model is named in the
@@ -19,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import secrets
 import socket
 import sys
@@ -26,11 +30,13 @@ import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import review_page
 import workspace
 
+HERE = Path(__file__).resolve().parent
 KEEP = 20.0  # seconds a live entity is reused, so one page load reads each once
 
 
@@ -73,6 +79,24 @@ def titled(rows: list[dict], live) -> list[dict]:
             for r in rows]
 
 
+def zblocks() -> Path:
+    return Path(os.environ.get("WF_ZBLOCKS") or HERE.parent / "zblocks")
+
+
+def script(path: str) -> tuple[Path, str] | None:
+    """The files the block view loads, and no others: its own two, zblocks' modules, and zblocks' words, which it asks for
+    beside the page."""
+    if path in ("/review_blocks.js", "/review_run.js"):
+        found = HERE / path[1:], "javascript"
+    elif m := re.fullmatch(r"/zblocks/js/([a-z0-9_-]+\.js)", path):
+        found = zblocks() / "js" / m[1], "javascript"
+    elif path == "/p/i18n/en.json":
+        found = zblocks() / "i18n" / "en.json", "plain"
+    else:
+        return None
+    return found if found[0].is_file() else None
+
+
 def handler(live) -> type[BaseHTTPRequestHandler]:
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -80,6 +104,8 @@ def handler(live) -> type[BaseHTTPRequestHandler]:
             if self.headers.get("Host") not in (f"localhost:{port}", f"127.0.0.1:{port}"):
                 return self.answer(403, "This page answers only to its own address.")
             path = unquote(urlsplit(self.path).path)
+            if found := script(path):
+                return self.answer(200, found[0].read_text(), kind=found[1])
             rows = workspace.survey()
             if path == "/":
                 first = next((r["slug"] for r in rows if r["state"] in ("partial", "draft")), rows[0]["slug"] if rows else None)
@@ -98,18 +124,23 @@ def handler(live) -> type[BaseHTTPRequestHandler]:
             if kind == "code":
                 return self.answer(200, review_page.code_safe(proposal))
             nonce = secrets.token_urlsafe(16)
-            return self.answer(200, review_page.page(proposal, live, titled(rows, live), nonce), nonce)
+            blocks = (zblocks() / "js" / "blocks.js").is_file() and any(op["op"] == "create_zobject" for op in proposal.get("ops") or [])
+            return self.answer(200, review_page.page(proposal, live, titled(rows, live), nonce, blocks), nonce, "html", blocks)
 
-        def answer(self, status: int, text: str, nonce: str = ""):
+        def answer(self, status: int, text: str, nonce: str = "", kind: str = "plain", blocks: bool = False):
             data = text.encode()
             self.send_response(status)
-            self.send_header("Content-Type", f"text/{'html' if nonce else 'plain'}; charset=utf-8")
+            self.send_header("Content-Type", f"text/{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
-                             "frame-ancestors 'none'" + (f"; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'" if nonce else ""))
+            allow = f"; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; connect-src 'self'"
+            if blocks:  # Blockly writes its own styles; the browser asks Wikifunctions itself, signed in as nobody
+                allow = (f"; style-src 'unsafe-inline'; script-src 'nonce-{nonce}' 'self'; img-src data: {review_page.BLOCKLY}/media/; "
+                         "connect-src 'self' https://www.wikifunctions.org")
+            self.send_header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; "
+                             "frame-ancestors 'none'" + (allow if nonce else ""))
             self.end_headers()
             self.wfile.write(data)
 
